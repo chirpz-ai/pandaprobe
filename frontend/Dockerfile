@@ -1,5 +1,6 @@
 # Track the same Node major as .nvmrc; package.json enforces the minimum version.
 FROM node:24-alpine AS base
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
@@ -8,6 +9,9 @@ FROM base AS deps
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY package.json yarn.lock ./
 RUN yarn install --frozen-lockfile
+# Keep package notices available to recipients of the compiled dashboard.
+COPY scripts/third-party-notices.sh ./scripts/
+RUN sh scripts/third-party-notices.sh > /tmp/third-party-notices.txt
 
 # ── Dev target (docker-compose.dev.yml) ──────────────────────────────────────
 # src/ and public/ are bind-mounted at runtime; only node_modules and config
@@ -59,6 +63,7 @@ RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
 COPY --from=builder /app/public ./public
+COPY --from=deps /tmp/third-party-notices.txt ./public/third-party-notices.txt
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
