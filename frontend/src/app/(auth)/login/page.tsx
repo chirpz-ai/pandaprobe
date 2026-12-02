@@ -16,8 +16,8 @@ type View = "sign-in" | "sign-up" | "forgot-password";
 
 function LoginHeader({ subtitle }: { subtitle: string }) {
   return (
-    <div className="mb-8 text-start">
-      <h1 className="flex items-center gap-2 text-2xl font-mono text-primary tracking-tight">
+    <div className="mb-8 text-center">
+      <h1 className="flex items-center justify-center gap-2 text-2xl font-mono text-primary tracking-tight">
         <Image
           src="/favicon-96x96.png"
           alt=""
@@ -299,8 +299,8 @@ function LoginForm() {
 export default function LoginPage() {
   useDocumentTitle("Login");
   return (
-    <main className="login-page grid min-h-svh w-full">
-      <div className="grid min-w-0 place-items-center px-6 py-10">
+    <main className="login-page grid w-full self-stretch">
+      <div className="grid min-w-0 place-items-center px-6 py-6 sm:py-10">
         <div className="w-full max-w-[22.5rem]">
           <Suspense fallback={<Spinner size="lg" className="mx-auto" />}>
             <LoginForm />

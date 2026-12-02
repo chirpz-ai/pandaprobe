@@ -2,7 +2,7 @@
 
 Thank you for your interest in contributing to PandaProbe! This guide covers everything you need to set up your development environment, build from source, and submit changes.
 
-PandaProbe is licensed under [Apache 2.0](LICENSE). By contributing, you agree that your contributions will be licensed under the same terms.
+PandaProbe is licensed under [AGPL-3.0-only](LICENSE). By contributing, you agree that your contributions will be licensed under the same terms.
 
 ## Prerequisites
 

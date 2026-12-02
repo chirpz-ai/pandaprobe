@@ -1,4 +1,5 @@
 FROM python:3.13.2-slim AS base
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 
 WORKDIR /app
 

@@ -64,6 +64,7 @@ app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description=settings.DESCRIPTION,
+    license_info={"name": "GNU Affero General Public License v3.0 only", "identifier": "AGPL-3.0-only"},
     docs_url="/docs",
     redoc_url="/redoc",
     openapi_url="/openapi.json",

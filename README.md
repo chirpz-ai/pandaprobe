@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://pypi.org/project/pandaprobe/" alt="PyPI Downloads"><img src="https://static.pepy.tech/badge/pandaprobe" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg" alt="Core platform license: AGPL-3.0-only"></a>
   <a href="https://www.pandaprobe.com/" alt="Website"><img src="https://img.shields.io/badge/made by-Chirpz AI-blue" /></a>
   <a href="https://discord.gg/A2VfrRhx"><img src="https://img.shields.io/discord/1486405147893436426?label=Discord&logo=discord&logoColor=white&style=flat-square" alt="Discord"></a>
   <br/>
@@ -30,6 +30,12 @@
   <a href="https://github.com/chirpz-ai/pandaprobe/actions/workflows/test-unit.yml"><img src="https://github.com/chirpz-ai/pandaprobe/actions/workflows/test-unit.yml/badge.svg" alt="Unit Tests"></a>
   <a href="https://github.com/chirpz-ai/pandaprobe/actions/workflows/test-integration.yml"><img src="https://github.com/chirpz-ai/pandaprobe/actions/workflows/test-integration.yml/badge.svg" alt="Integration Tests"></a>
   <a href="https://github.com/chirpz-ai/pandaprobe/actions/workflows/codeql.yml"><img src="https://github.com/chirpz-ai/pandaprobe/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.producthunt.com/products/pandaprobe/launches/pandaprobe-2?embed=true&amp;utm_source=badge-top-post-badge&amp;utm_medium=badge&amp;utm_campaign=badge-pandaprobe-2" target="_blank" rel="noopener noreferrer"><img alt="PandaProbe - open source agent engineering platform | Product Hunt" width="180" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=1135327&amp;theme=neutral&amp;period=daily&amp;t=1796176033220"></a>
+  <a href="https://www.producthunt.com/products/pandaprobe/launches/pandaprobe-2?embed=true&amp;utm_source=badge-top-post-topic-badge&amp;utm_medium=badge&amp;utm_campaign=badge-pandaprobe-2" target="_blank" rel="noopener noreferrer"><img alt="PandaProbe - open source agent engineering platform | Product Hunt" width="180" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-topic-badge.svg?post_id=1135327&amp;theme=neutral&amp;period=weekly&amp;topic_id=267&amp;t=1796176033220"></a>
+  <a href="https://www.producthunt.com/products/pandaprobe/launches/pandaprobe-2?embed=true&amp;utm_source=badge-top-post-topic-badge&amp;utm_medium=badge&amp;utm_campaign=badge-pandaprobe-2" target="_blank" rel="noopener noreferrer"><img alt="PandaProbe - open source agent engineering platform | Product Hunt" width="180" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-topic-badge.svg?post_id=1135327&amp;theme=neutral&amp;period=weekly&amp;topic_id=268&amp;t=1796176033220"></a>
 </p>
 
 ## What is PandaProbe?
@@ -65,6 +71,8 @@ Managed deployment by the PandaProbe team, generous free-tier, no credit card re
 </p>
 
 ## Self-host PandaProbe
+
+Community includes the full platform under [AGPL](LICENSE).
 
 > **Prerequisites:** [Docker](https://docs.docker.com/get-docker/) must be installed and running.
 
@@ -151,4 +159,4 @@ Built by the [Chirpz AI](https://pandaprobe.com/about) team. Contact sina@pandap
 
 ## License
 
-PandaProbe is licensed under Apache 2.0 — see [LICENSE](LICENSE) for details.
+© 2026 Chirpz AI Inc. The PandaProbe core platform is licensed under [GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE). Organizations that need alternative licensing terms can negotiate a commercial Enterprise agreement with committed-spend pricing, supported VPC or on-premises deployments, dedicated engineering, and contractual SLAs. [Contact sales](https://www.pandaprobe.com/contact).
