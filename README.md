@@ -32,6 +32,12 @@
   <a href="https://github.com/chirpz-ai/pandaprobe/actions/workflows/codeql.yml"><img src="https://github.com/chirpz-ai/pandaprobe/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
 </p>
 
+<p align="center">
+  <a href="https://www.producthunt.com/products/pandaprobe/launches/pandaprobe-2?embed=true&amp;utm_source=badge-top-post-badge&amp;utm_medium=badge&amp;utm_campaign=badge-pandaprobe-2" target="_blank" rel="noopener noreferrer"><img alt="PandaProbe - open source agent engineering platform | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=1135327&amp;theme=neutral&amp;period=daily&amp;t=1796176033220"></a>
+  <a href="https://www.producthunt.com/products/pandaprobe/launches/pandaprobe-2?embed=true&amp;utm_source=badge-top-post-topic-badge&amp;utm_medium=badge&amp;utm_campaign=badge-pandaprobe-2" target="_blank" rel="noopener noreferrer"><img alt="PandaProbe - open source agent engineering platform | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-topic-badge.svg?post_id=1135327&amp;theme=neutral&amp;period=weekly&amp;topic_id=267&amp;t=1796176033220"></a>
+  <a href="https://www.producthunt.com/products/pandaprobe/launches/pandaprobe-2?embed=true&amp;utm_source=badge-top-post-topic-badge&amp;utm_medium=badge&amp;utm_campaign=badge-pandaprobe-2" target="_blank" rel="noopener noreferrer"><img alt="PandaProbe - open source agent engineering platform | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-topic-badge.svg?post_id=1135327&amp;theme=neutral&amp;period=weekly&amp;topic_id=268&amp;t=1796176033220"></a>
+</p>
+
 ## What is PandaProbe?
 
 PandaProbe is an open source agent engineering platform for tracing, evaluating, and improving AI agents. It helps you understand what happened, check whether the work succeeded, and give your agent feedback it can use to make fewer mistakes.
