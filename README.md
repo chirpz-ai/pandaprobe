@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://pypi.org/project/pandaprobe/" alt="PyPI Downloads"><img src="https://static.pepy.tech/badge/pandaprobe" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg" alt="Core platform license: AGPL-3.0-only"></a>
   <a href="https://www.pandaprobe.com/" alt="Website"><img src="https://img.shields.io/badge/made by-Chirpz AI-blue" /></a>
   <a href="https://discord.gg/A2VfrRhx"><img src="https://img.shields.io/discord/1486405147893436426?label=Discord&logo=discord&logoColor=white&style=flat-square" alt="Discord"></a>
   <br/>
@@ -65,6 +65,8 @@ Managed deployment by the PandaProbe team, generous free-tier, no credit card re
 </p>
 
 ## Self-host PandaProbe
+
+Community includes the full platform under [AGPL](LICENSE).
 
 > **Prerequisites:** [Docker](https://docs.docker.com/get-docker/) must be installed and running.
 
@@ -151,4 +153,4 @@ Built by the [Chirpz AI](https://pandaprobe.com/about) team. Contact sina@pandap
 
 ## License
 
-PandaProbe is licensed under Apache 2.0 — see [LICENSE](LICENSE) for details.
+© 2026 Chirpz AI Inc. The PandaProbe core platform is licensed under [GNU Affero General Public License v3.0 (AGPL-3.0-only)](LICENSE). Organizations that need alternative licensing terms can negotiate a commercial Enterprise agreement with committed-spend pricing, supported VPC or on-premises deployments, dedicated engineering, and contractual SLAs. [Contact sales](https://www.pandaprobe.com/contact).
