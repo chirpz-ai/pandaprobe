@@ -40,7 +40,7 @@ jobs:
       packages: write
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Include the release source and root license in the image
         run: git archive --prefix=pandaprobe/ -o "${{ matrix.component.source_archive }}" HEAD
@@ -141,7 +141,7 @@ jobs:
       security-events: write
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
@@ -221,7 +221,7 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Download SBOM artifacts
         uses: actions/download-artifact@v8
