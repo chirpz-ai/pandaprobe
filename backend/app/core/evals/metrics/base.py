@@ -34,6 +34,14 @@ class MetricResult(BaseModel):
     metadata: dict[str, Any] = {}
 
 
+class MissingEvidenceError(ValueError):
+    """Required trace evidence was absent or contained no usable text."""
+
+    def __init__(self, fields: list[str]) -> None:
+        self.fields = fields
+        super().__init__(f"Missing evaluation evidence: {', '.join(fields)}.")
+
+
 class BaseMetric(ABC):
     """Contract that every evaluation metric must fulfill.
 
