@@ -197,7 +197,7 @@ async def _run_eval_run(
 
     from app.core.evals.entities import TraceScore
     from app.core.evals.metrics import get_metric
-    from app.core.evals.metrics.base import MetricResult
+    from app.core.evals.metrics.base import MetricResult, MissingEvidenceError
     from app.infrastructure.db.repositories.eval_repo import EvalRepository
     from app.infrastructure.db.repositories.trace_repo import TraceRepository
     from app.infrastructure.llm.engine import LLMEngine
@@ -274,6 +274,11 @@ async def _run_eval_run(
                         metric=metric_name,
                         error=str(exc),
                     )
+                    reason = f"Metric execution failed: {exc}"
+                    metadata = {}
+                    if isinstance(exc, MissingEvidenceError):
+                        reason = str(exc)
+                        metadata = {"missing_evidence": exc.fields}
                     failed_score = TraceScore(
                         id=uuid4(),
                         trace_id=tid,
@@ -284,9 +289,9 @@ async def _run_eval_run(
                         source=ScoreSource.AUTOMATED,
                         status=ScoreStatus.FAILED,
                         eval_run_id=run_uuid,
-                        reason=f"Metric execution failed: {exc}",
+                        reason=reason,
                         environment=trace.environment,
-                        metadata={},
+                        metadata=metadata,
                         created_at=now,
                         updated_at=now,
                     )
