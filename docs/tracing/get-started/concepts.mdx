@@ -104,6 +104,8 @@ LLM spans use the same standard `messages` format in both SDKs:
 
 At the trace level, `input` contains only the last user message and `output` contains only the last assistant message. This convention is enforced automatically by wrappers, integrations, and the `@trace` decorator.
 
+The OpenAI Responses and Bedrock Converse wrappers record message `content` as an array of typed parts. Both use `{"type": "text", "text": "..."}` for text and `input_image` for image inputs. Bedrock image parts retain the native `image` payload, and the wrappers preserve fields such as OpenAI annotations and Bedrock citations alongside their content. Other integrations can emit plain strings for text-only messages.
+
 <Note>
   The messages format is validated but non-conforming data is accepted with a warning. You can pass arbitrary JSON as input/output if needed.
 </Note>
