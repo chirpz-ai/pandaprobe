@@ -1,13 +1,20 @@
 """Integration tests for eval run endpoints."""
 
+import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.db.models import EvalRunModel, TraceScoreModel
 from app.registry.constants import EvaluationStatus, ScoreDataType, ScoreSource, ScoreStatus
+from app.registry.settings import settings
+
+from .factories import build_span_payload
 
 
 async def test_create_eval_run_returns_202(client: AsyncClient, seed_trace):
@@ -202,3 +209,130 @@ async def test_get_run_template(client: AsyncClient):
     assert data["sampling_rate"] == 1.0
     assert "filters" in data
     assert data["model"] is not None
+
+
+async def test_deepeval_metrics_run_through_the_trace_api(client, seed_trace, monkeypatch):
+    source = "Rain delayed the match. The home team won."
+    summary = "The match was delayed by rain."
+    trace = await seed_trace(
+        input={"messages": [{"role": "user", "content": [{"type": "text", "text": source}]}]},
+        output={
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "reasoning", "reasoningContent": {"reasoningText": {"text": "Private draft"}}},
+                        {
+                            "type": "text",
+                            "text": summary,
+                            "citationsContent": {
+                                "content": [{"text": summary}],
+                                "citations": [{"title": "Source title"}],
+                            },
+                        },
+                    ],
+                },
+            ],
+        },
+        spans=[build_span_payload(kind="RETRIEVER", output={"documents": [{"text": source}]})],
+    )
+    model = "openai/gpt-4o-mini"
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    calls = []
+
+    async def mock_completion(*, model, messages, temperature, response_format):
+        prompt = messages[-1]["content"]
+        schema = response_format["json_schema"]
+        calls.append((model, schema["name"], prompt))
+        responses = {
+            "Statements": {"statements": [summary]},
+            "Verdicts": {"verdicts": [{"verdict": "yes"}]},
+            "Truths": {"truths": ["Rain delayed the match.", "The home team won."]},
+            "Claims": {"claims": [summary]},
+            "ContextualRelevancyVerdicts": {"verdicts": [{"statement": source, "verdict": "yes"}]},
+            "AlignmentVerdicts": {"verdicts": [{"verdict": "yes"}]},
+            "Questions": {"questions": ["Did rain cause the delay?", "Did the home team win?"]},
+            "Answers": {"answers": ["yes", "yes" if f"Text:\n{source}" in prompt else "no"]},
+        }
+        payload = responses.get(schema["name"], {"reason": f"Judge explanation for {schema['name']}"})
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    monkeypatch.setattr("app.infrastructure.llm.engine.litellm.acompletion", mock_completion)
+    expected = {
+        "answer_relevancy": (3, "statements", "1.0"),
+        "contextual_relevancy": (2, "chunk_verdicts", "1.0"),
+        "faithfulness": (4, "claims", "1.0"),
+        "summarization": (7, "score_breakdown", "0.5"),
+    }
+    discovery = await client.get("/evaluations/trace-metrics")
+    assert discovery.status_code == 200
+    assert expected.keys() <= {metric["name"] for metric in discovery.json()}
+    for name, (stage_count, _, _) in expected.items():
+        preview = await client.get("/evaluations/trace-runs/template", params={"metric": name})
+        assert preview.status_code == 200
+        assert len(preview.json()["metric"]["prompt_preview"]) == stage_count
+
+    run = await client.post(
+        "/evaluations/trace-runs/batch",
+        json={"trace_ids": [str(trace.trace_id)], "metrics": list(expected), "model": model},
+    )
+    assert run.status_code == 202
+    run_url = f"/evaluations/trace-runs/{run.json()['id']}"
+    detail = await client.get(run_url)
+    assert detail.json()["status"] == "COMPLETED"
+    response = await client.get(f"{run_url}/scores")
+    assert response.status_code == 200
+    scores = {s["name"]: s for s in response.json()}
+    assert scores.keys() == expected.keys()
+    for name, (_, evidence_key, value) in expected.items():
+        score = scores[name]
+        assert score["status"] == "SUCCESS" and score["value"] == value
+        assert score["reason"].startswith("Judge explanation")
+        assert score["metadata"]["threshold"] == 0.5 and score["metadata"]["success"] is True
+        assert score["metadata"][evidence_key]
+    assert len(calls) == sum(count for count, _, _ in expected.values())
+    assert {judge_model for judge_model, _, _ in calls} == {model}
+    assert any(
+        schema == "Statements" and prompt.endswith(f"Text:\n{summary}\n\nJSON:\n") for _, schema, prompt in calls
+    )
+    assert all("Private draft" not in prompt and "Source title" not in prompt for _, _, prompt in calls)
+    assert any(
+        schema == "ContextualRelevancyVerdicts" and f"Context:\n{source}" in prompt for _, schema, prompt in calls
+    )
+
+
+@pytest.mark.parametrize("trace_status", ["COMPLETED", "ERROR"])
+async def test_deepeval_run_persists_missing_evidence_without_a_numeric_score(
+    client, seed_trace, monkeypatch, trace_status
+):
+    trace = await seed_trace(
+        status=trace_status,
+        input="A question",
+        output=None,
+        spans=[build_span_payload(kind="RETRIEVER", output={"documents": [None]})],
+    )
+    judge = AsyncMock(side_effect=AssertionError("Missing evidence must be detected before judging"))
+    monkeypatch.setattr("app.infrastructure.llm.engine.LLMEngine.generate_structured", judge)
+    expected = {
+        "answer_relevancy": ["output"],
+        "contextual_relevancy": ["retrieval_context"],
+        "faithfulness": ["output", "retrieval_context"],
+        "summarization": ["output"],
+    }
+
+    run = await client.post(
+        "/evaluations/trace-runs/batch", json={"trace_ids": [str(trace.trace_id)], "metrics": list(expected)}
+    )
+    assert run.status_code == 202
+    run_url = f"/evaluations/trace-runs/{run.json()['id']}"
+    detail = await client.get(run_url)
+    assert detail.json()["failed_count"] == len(expected)
+    scores = await client.get(f"{run_url}/scores")
+    assert scores.status_code == 200
+    assert {score["name"] for score in scores.json()} == expected.keys()
+    for score in scores.json():
+        assert score["status"] == "FAILED" and score["value"] is None
+        assert score["reason"].startswith("Missing evaluation evidence")
+        assert score["metadata"]["missing_evidence"] == expected[score["name"]]
+    judge.assert_not_called()
