@@ -96,12 +96,12 @@ The Converse API is provider-agnostic — the same call shape works across Claud
 
 **What gets traced**
 
-- Input: top-level `system` blocks **hoisted** into the messages list as a `role="system"` entry, followed by the `messages` array. Text-only `content` blocks are flattened into a single string; mixed-block content (images, tool use/results) round-trips as structured JSON.
-- Output: assistant `content` text blocks joined together
+- Input: top-level `system` blocks become a `role="system"` message, followed by the request messages. Each message stores `content` as typed parts.
+- Output: assistant messages use the same typed content format. Text uses `{"type": "text", "text": "..."}`. Image, tool, and citation data retain their Bedrock fields.
 - Model: `modelId` from the request kwargs
 - Token usage (see mapping table below)
 - Model parameters: `temperature`, `topP`, `maxTokens`, `stopSequences` from `inferenceConfig`, plus `guardrailConfig`, `additionalModelRequestFields`, `toolConfig`
-- `reasoningContent` blocks (when models emit them) are stored in span metadata as `reasoning_summary`
+- The output preserves `reasoningContent` blocks. The span also records any readable reasoning text as `reasoning_summary` in metadata.
 
 ### Streaming
 
@@ -118,6 +118,8 @@ for event in response["stream"]:
 ```
 
 The wrapper preserves the `{"stream": ..., "ResponseMetadata": ...}` response shape — only the inner iterator is replaced with a tracing-aware reducer. User code accesses `response["stream"]` exactly as before. Time-to-first-token is captured on the first `contentBlockDelta`; final token usage is read from the trailing `metadata` event.
+
+The recorder assembles text, reasoning, tool use, tool results, image, and citation events by content block index. It stores the assembled blocks in the same format as a blocking Converse response.
 
 In TypeScript, send a `ConverseStreamCommand` and consume `response.stream` with `for await`. The wrapper preserves the AWS SDK response shape while tracing the asynchronous stream.
 
