@@ -141,8 +141,8 @@ const response = await client.responses.create({
 
 **What gets traced**
 
-- Input: `instructions` plus `input`, normalized to messages format
-- Output: response output items
+- Input: `instructions` plus `input`, normalized to messages with typed content arrays
+- Output: response messages with typed content arrays. Text parts use `type: "text"` and preserve fields such as annotations and logprobs.
 - Token usage: `input_tokens` mapped to prompt tokens, `output_tokens` mapped to completion tokens, plus detail fields
 - Reasoning summaries extracted from reasoning output items
 - Model parameters: `max_output_tokens`, `temperature`, `top_p`, `reasoning`, and related fields
