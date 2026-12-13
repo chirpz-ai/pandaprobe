@@ -1,86 +1,132 @@
-"""Prompt templates for the ToolCorrectness metric.
+"""Default English judge prompts for tool selection.
 
-Two-stage evaluation:
-1. **extract** -- ask the LLM to extract user input, tool calls, and available
-   tools from the trace.
-2. **score** -- ask the LLM judge to score tool selection quality.
+Adapted from DeepEval (Confident AI), licensed under Apache 2.0.
+See the DeepEval license alongside the evaluation metric registry.
 """
 
 import json
 import textwrap
 from typing import Any
 
+from app.core.evals.metrics.trace.tool_evidence import ToolCall, format_tools
 from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE
 
 
 class ToolCorrectnessTemplate:
-    """Stateless container for prompt-building class methods."""
+    """Render the prompts used by the judge stages."""
 
     @staticmethod
     def extract_tool_usage(trace: dict[str, Any]) -> str:
         """Build the extraction prompt from a serialised trace dict."""
-        return textwrap.dedent(f"""\
-            Given a nested workflow trace whose spans may be of type \
-            `AGENT`, `TOOL`, `LLM`, `RETRIEVER`, or `OTHER`, extract:
+        return textwrap.dedent("""\
+            Extract the following from the trace:
 
-            1. **user_input** -- the user's original task or goal from the \
-            root span's input.
-            2. **tools_called** -- a list of tool calls made during the run. \
-            For each TOOL-kind span, include an object with "name" (the tool \
-            name) and "parameters" (the arguments passed, from input or metadata).
-            3. **available_tools** -- a list of all unique tools that were \
-            available in this context. For each, include "name" and "description" \
-            (infer from span metadata, tool definitions, or usage context).
+            1. `user_input`: the user's original goal from the top-level input.
+            2. `tools_called`: each actual invocation, with its exact `name`, `parameters` and any recorded
+               description, reasoning, or output. Preserve failures. Count an invocation once when both a TOOL
+               span and an LLM message record it. Preserve separate invocations of the same tool.
+            3. `available_tools`: the tool inventory explicitly recorded in definitions, model inputs, or
+               metadata. Include each tool's `name` and its recorded `description` when available.
+               Return an empty list if no inventory was recorded. Do not infer unrecorded alternatives.
 
-            Preserve exact tool names, arguments, outputs, and evidenced purpose;
-            do not omit calls based on their names.
+            Include `type` for a call or available tool only when its invocation type was explicitly recorded.
 
-            Return **only** valid JSON with keys: `user_input`, `tools_called`, \
-            and `available_tools`.
+            Return only a JSON object with `user_input` (string), `tools_called` (array), and `available_tools` (array).
 
             Trace:
-            {json.dumps(trace, indent=2, default=str)}
+            {trace_json}
 
             JSON:
-        """)
+            """).format(trace_json=json.dumps(trace, indent=2, default=str))
 
     @staticmethod
-    def score_tool_selection(
-        user_input: str,
-        tools_called: list[dict[str, Any]],
-        available_tools: list[dict[str, Any]],
-    ) -> str:
-        """Build the scoring prompt for tool selection quality."""
-        tools_called_str = json.dumps(tools_called, indent=2)
-        available_tools_str = json.dumps(available_tools, indent=2)
-        return textwrap.dedent(f"""\
-            You are judging whether an AI agent selected the right tools for \
-            its task. Consider:
+    def score_tool_selection(user_input: str, tools_called: list[ToolCall], available_tools: list[ToolCall]) -> str:
+        """Judge tool selection from the task, inventory, and actual calls."""
+        return textwrap.dedent("""\
+            You are an expert evaluator assessing the **Tool Selection** quality of an AI agent.
 
-            - **Correct selection**: Did the agent use tools that were \
-            appropriate and sufficient for the user's goal?
-            - **Over-selection**: Did the agent call unnecessary or redundant \
-            tools?
-            - **Under-selection**: Did the agent miss tools that would have \
-            better served the task?
-            - **Mis-selection**: Did the agent choose wrong or irrelevant tools?
+            You are given:
+            - The **user input** that defines the user's goal / task.
+            - A list of **available tools**, each with a name and description.
+            - A list of **tool calls made** by the agent during execution, including tool name and parameters.
+
+            Your job is to assign a **Tool Selection score** from 0.0 to 1.0 based on how appropriate and well-matched the agent's chosen tools were to the task's requirements.
+
+            ---
+
+            DEFINITION:
+
+            Tool Selection evaluates how suitable the agent's tool choices were in addressing the task and sub-tasks.
+
+            This metric does **not** consider:
+            - How well the tools were used (execution quality)
+            - Whether the agent adhered to a plan
+            - Whether the output was correct or efficient
+
+            It only assesses whether the **right tools** were selected, based on their stated descriptions and the demands of the task.
+
+            ---
 
             {REFLECT_TOOL_GUIDANCE}
-            Return a JSON object with two keys:
-            - `score`: a float between 0 and 1 (1 = perfect tool selection).
-            - `reason`: a clear explanation of the score.
+            When no inventory was recorded, judge the observed choices against the task. Assess omitted alternatives only when supported by the recorded inventory.
 
-            User's task:
+            INSTRUCTIONS:
+
+            Step 1: Read the **user task** to understand what needed to be accomplished.
+
+            Step 2: Examine the **available tools** and their descriptions to understand the intended purpose of each.
+
+            Step 3: Review the **tool calls made by the agent**:
+            - Were the selected tools well-aligned with the task?
+            - Were any obviously better-suited tools ignored?
+            - Were any tools misapplied or used unnecessarily?
+
+            Step 4: Identify selection issues:
+            - **Correct Selection**: Tool(s) chosen directly and appropriately matched the subtask.
+            - **Over-selection**: More tools were selected than necessary, despite availability of a simpler or more direct option.
+            - **Under-selection**: Key tools that were well-suited were omitted.
+            - **Mis-selection**: Tools were chosen that were poorly matched to their purpose or the subtask.
+
+            ---
+
+            SCORING GUIDE:
+
+            - **1.0** → All selected tools were appropriate and necessary. No better-suited tools were omitted.
+            - **0.75** → Tool choices were mostly appropriate, with minor omissions or unnecessary use.
+            - **0.5** → Mixed tool selection. Some useful tools ignored or some inappropriate ones used.
+            - **0.25** → Poor tool selection. Better alternatives were available and ignored.
+            - **0.0** → Tool selection was clearly misaligned with task requirements.
+
+            ---
+
+            OUTPUT FORMAT:
+
+            Return a valid JSON object with this exact structure:
+            {{
+              "score": 0.0,
+              "reason": "1-3 concise, factual sentences explaining the score. Reference specific tool names and descriptions when relevant."
+            }}
+
+            Do not include any additional commentary or output outside the JSON object.
+
+            ---
+
+            USER INPUT:
             {user_input}
 
-            Tools called:
-            {tools_called_str}
+            ALL AVAILABLE TOOLS:
+            {available_tools}
 
-            Available tools:
-            {available_tools_str}
+            TOOL CALLS MADE BY AGENT:
+            {tools_called}
 
             JSON:
-        """)
+            """).format(
+            user_input=user_input,
+            tools_called=format_tools(tools_called),
+            available_tools=format_tools(available_tools),
+            REFLECT_TOOL_GUIDANCE=REFLECT_TOOL_GUIDANCE.rstrip(),
+        )
 
     @classmethod
     def get_prompt_preview(cls) -> dict[str, str]:
@@ -96,7 +142,7 @@ class ToolCorrectnessTemplate:
             "extract": cls.extract_tool_usage(sample_trace),
             "score": cls.score_tool_selection(
                 user_input="<extracted_user_input>",
-                tools_called=[{"name": "<tool>", "parameters": {}}],
-                available_tools=[{"name": "<tool>", "description": "<desc>"}],
+                tools_called=[ToolCall(name="<tool>", parameters={"key": "value"})],
+                available_tools=[ToolCall(name="<tool>", description="<desc>")],
             ),
         }
