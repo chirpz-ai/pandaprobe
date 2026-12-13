@@ -302,6 +302,109 @@ async def test_deepeval_metrics_run_through_the_trace_api(client, seed_trace, mo
     )
 
 
+async def test_adapted_trace_judges_persist_existing_score_metadata(client, seed_trace, monkeypatch):
+    task = "Refund order 123."
+    plan = ["Verify order 123", "Submit the refund"]
+    failure = "The payment provider declined the refund."
+    refund_call = {"name": "refund_order", "inputParameters": {"order_id": 123}, "output": failure}
+    memory_call = {"name": "reflect_bash", "parameters": {"command": "cat /rules/refunds.md"}}
+    trace = await seed_trace(
+        status="ERROR",
+        input=task,
+        output=None,
+        spans=[
+            build_span_payload(
+                kind="LLM", metadata={"reasoning_summary": "Verify order 123, then submit the refund."}
+            ),
+            build_span_payload(kind="TOOL", name=memory_call["name"], input=memory_call["parameters"]),
+            build_span_payload(
+                kind="TOOL",
+                status="ERROR",
+                name=refund_call["name"],
+                input=refund_call["inputParameters"],
+                error=failure,
+            ),
+        ],
+    )
+    model = "openai/gpt-4o-mini"
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    calls = []
+    responses = {
+        "TaskAndOutcome": {"task": task, "outcome": failure},
+        "TaskCompletionVerdict": {"verdict": 0.25, "reason": failure},
+        "Task": {"task": task},
+        "AgentPlan": {"plan": plan},
+        "PlanAdherenceScore": {"score": 0.5, "reason": "Only the refund attempt is documented."},
+        "PlanQualityScore": {"score": 0.75, "reason": "The plan omits verifying the refund."},
+        "EfficiencyVerdict": {"score": 1.0, "reason": "The task steps were direct."},
+        "ToolCallContext": {"user_input": task, "tool_calls": [memory_call, refund_call]},
+        "ArgumentVerdicts": {
+            "verdicts": [{"verdict": "neutral", "reason": "Read memory"}, {"verdict": "yes", "reason": None}]
+        },
+        "ArgumentCorrectnessReason": {"reason": "The refund used the requested order number."},
+        "ToolUsageContext": {"user_input": task, "tools_called": [memory_call, refund_call], "available_tools": []},
+        "ToolSelectionScore": {"score": 0.75, "reason": "The refund tool was suitable for the task."},
+        "ConfidenceVerdict": {"score": 8, "reason": "The refund_order span shows a direct attempt on order 123."},
+    }
+
+    async def mock_completion(*, model, messages, temperature, response_format):
+        schema = response_format["json_schema"]["name"]
+        calls.append((model, schema, messages[-1]["content"]))
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(responses[schema])))]
+        )
+
+    monkeypatch.setattr("app.infrastructure.llm.engine.litellm.acompletion", mock_completion)
+    expected = {
+        "task_completion": (2, "TaskCompletionVerdict", "0.25", "outcome", failure),
+        "step_efficiency": (2, "EfficiencyVerdict", "1.0", "task", task),
+        "plan_adherence": (3, "PlanAdherenceScore", "0.5", "plan", plan),
+        "plan_quality": (3, "PlanQualityScore", "0.75", "plan", plan),
+        "argument_correctness": (
+            3,
+            "ArgumentCorrectnessReason",
+            "1.0",
+            "verdicts",
+            responses["ArgumentVerdicts"]["verdicts"],
+        ),
+        "tool_correctness": (2, "ToolSelectionScore", "0.75", "available_tools", []),
+        "confidence": (1, "ConfidenceVerdict", "0.8", "threshold", 0.5),
+    }
+    for name, (stage_count, _, _, _, _) in expected.items():
+        preview = await client.get("/evaluations/trace-runs/template", params={"metric": name})
+        assert preview.status_code == 200
+        assert len(preview.json()["metric"]["prompt_preview"]) == stage_count
+
+    run = await client.post(
+        "/evaluations/trace-runs/batch",
+        json={"trace_ids": [str(trace.trace_id)], "metrics": list(expected), "model": model},
+    )
+    assert run.status_code == 202
+    response = await client.get(f"/evaluations/trace-runs/{run.json()['id']}/scores")
+    assert response.status_code == 200
+    scores = {score["name"]: score for score in response.json()}
+    assert scores.keys() == expected.keys()
+    for name, (_, schema, value, evidence_key, evidence) in expected.items():
+        score = scores[name]
+        assert score["status"] == "SUCCESS" and score["value"] == value
+        assert score["reason"] == responses[schema]["reason"]
+        assert score["metadata"]["success"] == (float(value) >= 0.5)
+        assert score["metadata"][evidence_key] == evidence
+
+    assert scores["tool_correctness"]["metadata"]["tools_called"][1]["parameters"] == {"order_id": 123}
+    assert len(calls) == sum(count for count, *_ in expected.values())
+    assert {judge_model for judge_model, _, _ in calls} == {model}
+    by_schema = {schema: prompt for _, schema, prompt in calls}
+    assert "\n".join(plan) in by_schema["PlanAdherenceScore"] and "\n".join(plan) in by_schema["PlanQualityScore"]
+    assert failure in by_schema["TaskAndOutcome"]
+    assert '"order_id": 123' in by_schema["ArgumentVerdicts"] and task in by_schema["ArgumentVerdicts"]
+    assert "when supported by the recorded inventory" in by_schema["ToolSelectionScore"]
+    confidence_prompt = by_schema["ConfidenceVerdict"]
+    assert "Rubric:\n0-2:" in confidence_prompt and "Cite the specific spans" in confidence_prompt
+    assert failure in confidence_prompt
+
+
 @pytest.mark.parametrize("trace_status", ["COMPLETED", "ERROR"])
 async def test_deepeval_run_persists_missing_evidence_without_a_numeric_score(
     client, seed_trace, monkeypatch, trace_status
