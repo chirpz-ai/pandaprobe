@@ -1,7 +1,6 @@
 """Default English judge prompts for task completion.
 
-Adapted from DeepEval (Confident AI), licensed under Apache 2.0.
-See the DeepEval license alongside the evaluation metric registry.
+Adapted from DeepEval. Modified for PandaProbe. See THIRD_PARTY_NOTICES.md.
 """
 
 import json
