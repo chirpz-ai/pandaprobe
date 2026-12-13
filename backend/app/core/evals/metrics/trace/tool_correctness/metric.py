@@ -82,8 +82,8 @@ class ToolCorrectnessMetric(BaseMetric):
             reason=verdict.reason,
             metadata={
                 "user_input": context.user_input,
-                "tools_called": context.tools_called,
-                "available_tools": context.available_tools,
+                "tools_called": [tool.model_dump(exclude_unset=True) for tool in context.tools_called],
+                "available_tools": [tool.model_dump(exclude_unset=True) for tool in context.available_tools],
                 "threshold": effective_threshold,
                 "success": verdict.score >= effective_threshold,
             },
