@@ -6,7 +6,26 @@ rss: true
 
 Release history for the **PandaProbe TypeScript SDK** (`pandaprobe`).
 
-Current version: `v0.5.0`
+Current version: `v0.7.0`
+
+<Update label="v0.7.0" description="2026-12-10" tags={["Tracing", "Integrations"]}>
+  ### Text and refusals in agent traces
+
+  - OpenAI Agents and LangChain-family callbacks normalize OpenAI Responses text parts. Text-only content is stored as a plain string, and mixed content uses `type: "text"` for its text parts.
+  - OpenAI Agents generation spans preserve message-level refusals. LangChain-family callbacks also capture assistant refusals from the message or its additional arguments.
+  - The OpenAI wrapper assembles streamed Chat Completions refusal fragments into the assistant message's `refusal` field, including streams that contain only a refusal.
+
+  See the [OpenAI wrapper](/tracing/wrappers/openai), [LangChain integration](/tracing/integrations/langchain), and [release](https://github.com/chirpz-ai/pandaprobe-sdk/releases/tag/typescript-v0.7.0).
+</Update>
+
+<Update label="v0.6.0" description="2026-12-10" tags={["Tracing", "Wrappers"]}>
+  ### OpenAI Responses and Bedrock Converse content
+
+  - OpenAI Responses and Bedrock Converse traces use `{"type": "text", "text": "..."}` for ordinary text in input and output. OpenAI annotations and Bedrock citation data remain available on the recorded blocks.
+  - Bedrock Converse streaming assembles start and delta events by content block index. Streamed tool results, split citations, images, and reasoning are preserved alongside the assistant text.
+
+  See the [OpenAI wrapper](/tracing/wrappers/openai), [Bedrock wrapper](/tracing/wrappers/bedrock), and [release](https://github.com/chirpz-ai/pandaprobe-sdk/releases/tag/typescript-v0.6.0).
+</Update>
 
 <Update label="v0.5.0" description="2026-10-27" tags={["Reflect"]}>
   ### PandaProbe Reflect

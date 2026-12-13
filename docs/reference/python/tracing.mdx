@@ -42,7 +42,7 @@ from pandaprobe.tracing import SpanContext
 
 Context manager for an individual span.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/span.py#L20)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/span.py#L20)
 
 ### Constructor
 
@@ -211,7 +211,7 @@ set_metadata(metadata: dict[str, Any]) -> None
 from pandaprobe.tracing.capture import TraceCapture
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/capture.py#L18)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/capture.py#L18)
 
 ### Constructor
 
@@ -250,7 +250,7 @@ from pandaprobe.tracing import TraceContext
 
 Context manager that wraps a trace lifecycle.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/context.py#L35)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/context.py#L35)
 
 ### Constructor
 
@@ -387,7 +387,7 @@ from pandaprobe.tracing.session import get_current_session_id
 
 Return the session ID set in the current context, or `None`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/session.py#L19)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/session.py#L19)
 
 ```text
 get_current_session_id() -> str | None
@@ -399,7 +399,7 @@ get_current_session_id() -> str | None
 from pandaprobe.tracing.context import get_current_trace
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/context.py#L27)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/context.py#L27)
 
 ```text
 get_current_trace() -> TraceContext | None
@@ -413,7 +413,7 @@ from pandaprobe.tracing.session import get_current_user_id
 
 Return the user ID set in the current context, or `None`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/session.py#L41)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/session.py#L41)
 
 ```text
 get_current_user_id() -> str | None
@@ -425,7 +425,7 @@ get_current_user_id() -> str | None
 from pandaprobe.tracing.context import get_span_stack
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/context.py#L31)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/context.py#L31)
 
 ```text
 get_span_stack() -> list[str]
@@ -439,7 +439,7 @@ from pandaprobe.tracing.session import reset_current_session_id
 
 Reset the session ID to its previous value using the given token.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/session.py#L29)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/session.py#L29)
 
 ```text
 reset_current_session_id(token: Token[str | None]) -> None
@@ -457,7 +457,7 @@ from pandaprobe.tracing.session import reset_current_user_id
 
 Reset the user ID to its previous value using the given token.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/session.py#L51)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/session.py#L51)
 
 ```text
 reset_current_user_id(token: Token[str | None]) -> None
@@ -475,7 +475,7 @@ from pandaprobe import session
 
 Context manager that sets a session ID for its scope.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L150)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L150)
 
 ```text
 session(session_id: str)
@@ -493,7 +493,7 @@ from pandaprobe.tracing.session import set_current_session_id
 
 Set the session ID for the current context. Returns a reset token.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/session.py#L24)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/session.py#L24)
 
 ```text
 set_current_session_id(session_id: str | None) -> Token[str | None]
@@ -511,7 +511,7 @@ from pandaprobe.tracing.session import set_current_user_id
 
 Set the user ID for the current context. Returns a reset token.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/tracing/session.py#L46)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/tracing/session.py#L46)
 
 ```text
 set_current_user_id(user_id: str | None) -> Token[str | None]
@@ -529,7 +529,7 @@ from pandaprobe import set_session
 
 Set the session ID for the current context.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L140)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L140)
 
 ```text
 set_session(session_id: str) -> None
@@ -547,7 +547,7 @@ from pandaprobe import set_user
 
 Set the user ID for the current context.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L171)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L171)
 
 ```text
 set_user(user_id: str) -> None
@@ -565,7 +565,7 @@ from pandaprobe import span
 
 Decorator that wraps a function in a `SpanContext`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/decorators.py#L115)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/decorators.py#L115)
 
 ```text
 span(
@@ -594,7 +594,7 @@ from pandaprobe import start_trace
 
 Start a new trace and return a `TraceContext` context manager.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L86)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L86)
 
 ```text
 start_trace(
@@ -627,7 +627,7 @@ from pandaprobe import trace
 
 Decorator that wraps a function in a `TraceContext`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/decorators.py#L29)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/decorators.py#L29)
 
 ```text
 trace(
@@ -658,7 +658,7 @@ from pandaprobe import user
 
 Context manager that sets a user ID for its scope.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L181)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L181)
 
 ```text
 user(user_id: str)
@@ -670,4 +670,4 @@ user(user_id: str)
 
 ---
 
-Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.
+Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.

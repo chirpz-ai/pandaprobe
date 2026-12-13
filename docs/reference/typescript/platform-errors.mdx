@@ -34,7 +34,7 @@ Catch errors at the operation boundary. Authentication errors, missing resources
 import { ApiDeadlineExceeded } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L21)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L21)
 
 ### Constructor
 
@@ -52,7 +52,7 @@ new ApiDeadlineExceeded(message: string): ApiDeadlineExceeded
 import { ApiError } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L8)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L8)
 
 ### Constructor
 
@@ -79,7 +79,7 @@ new ApiError(message: string, statusCode: number, requestId?: string | null): Ap
 import { AuthenticationError } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L17)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L17)
 
 ### Constructor
 
@@ -106,7 +106,7 @@ new AuthenticationError(message: string, statusCode: number, requestId?: string 
 import { CreationOutcomeUnknown } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L23)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L23)
 
 ### Constructor
 
@@ -124,7 +124,7 @@ new CreationOutcomeUnknown(message: string): CreationOutcomeUnknown
 import { EvaluationFailed } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L24)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L24)
 
 ### Constructor
 
@@ -150,7 +150,7 @@ new EvaluationFailed(runId: string, status: string): EvaluationFailed
 import { InsufficientEvidence } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L32)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L32)
 
 ### Constructor
 
@@ -176,7 +176,7 @@ new InsufficientEvidence(runId: string, missing: [string, string][]): Insufficie
 import { InvalidResponseError } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L22)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L22)
 
 ### Constructor
 
@@ -194,7 +194,7 @@ new InvalidResponseError(message: string): InvalidResponseError
 import { NotFoundError } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L18)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L18)
 
 ### Constructor
 
@@ -223,7 +223,7 @@ import { PlatformError } from "pandaprobe/api";
 
 Platform failures remain distinct from an ambiguous, potentially billable create.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L2)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L2)
 
 ### Constructor
 
@@ -241,7 +241,7 @@ new PlatformError(message: string): PlatformError
 import { RateLimitError } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L19)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L19)
 
 ### Constructor
 
@@ -268,7 +268,7 @@ new RateLimitError(message: string, statusCode: number, requestId?: string | nul
 import { TransportError } from "pandaprobe/api";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/api/errors.ts#L20)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/api/errors.ts#L20)
 
 ### Constructor
 
@@ -282,4 +282,4 @@ new TransportError(message: string): TransportError
 
 ---
 
-Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript). See the [import index](/reference/typescript/overview#public-import-index) for available entry points.
+Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript). See the [import index](/reference/typescript/overview#public-import-index) for available entry points.
