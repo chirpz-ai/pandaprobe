@@ -10,7 +10,6 @@ Uses a three-stage LLM judge approach:
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING
 
 from app.core.evals.metrics import register_metric
@@ -97,10 +96,9 @@ class PlanAdherenceMetric(BaseMetric):
             )
 
         # Stage 4: Score adherence
-        agent_plan_str = json.dumps(plan, indent=2)
         adherence_prompt = PlanAdherenceTemplate.evaluate_adherence(
             user_task=user_task,
-            agent_plan=agent_plan_str,
+            agent_plan="\n".join(plan),
             execution_trace=trace_dict,
         )
         verdict = await llm.generate_structured(
