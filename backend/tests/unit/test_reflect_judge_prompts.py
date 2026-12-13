@@ -1,7 +1,7 @@
 """Reflect rule and memory operations stay neutral without concealing task mistakes."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -25,7 +25,8 @@ from app.core.evals.metrics.trace.task_completion.template import TaskCompletion
 from app.core.evals.metrics.trace.tool_correctness.template import ToolCorrectnessTemplate
 from app.core.evals.metrics.trace.tool_evidence import ToolCall, format_tools
 from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE
-from app.core.traces.entities import Trace
+from app.core.traces.entities import Span, Trace
+from app.registry.constants import SpanKind, SpanStatusCode
 
 
 @pytest.mark.parametrize("name", ["reflect_bash", "mcp__pandaprobe_reflect__reflect_bash", "Bash"])
@@ -100,6 +101,52 @@ def test_tool_evidence_renders_types_only_when_recorded(recorded_type):
 @pytest.fixture
 def trace():
     return Trace(trace_id=uuid4(), project_id=uuid4(), name="refund", started_at=datetime.now(timezone.utc))
+
+
+async def test_argument_judge_receives_original_tool_results_when_extraction_omits_them(trace):
+    calls = [
+        {"name": "submit_refund", "parameters": {"amount_cents": 7200}},
+        {"name": "submit_refund", "parameters": {"amount_cents": 6500}},
+    ]
+    rejection = {"role": "tool", "status": "success", "content": '{"required_cents": 6500, "status": "rejected"}'}
+    trace.spans = [
+        Span(
+            span_id=uuid4(),
+            trace_id=trace.trace_id,
+            name=calls[1]["name"],
+            kind=SpanKind.TOOL,
+            status=SpanStatusCode.ERROR,
+            started_at=trace.started_at + timedelta(seconds=1),
+            input=calls[1]["parameters"],
+            error="Service timed out",
+        ),
+        Span(
+            span_id=uuid4(),
+            trace_id=trace.trace_id,
+            name=calls[0]["name"],
+            kind=SpanKind.TOOL,
+            status=SpanStatusCode.OK,
+            started_at=trace.started_at,
+            input="{'amount_cents': 7200}",
+            output=rejection,
+        ),
+    ]
+    llm = AsyncMock()
+    llm.generate_structured.side_effect = [
+        ToolCallContext(user_input="Refund the order", tool_calls=calls),
+        ArgumentVerdicts(verdicts=[{"verdict": "no", "reason": "Required 6500 cents"}, {"verdict": "yes"}]),
+        ArgumentCorrectnessReason(reason="The first refund used the wrong amount."),
+    ]
+
+    result = await ArgumentCorrectnessMetric().evaluate(trace, llm)
+
+    assert result.score == 0.5
+    verdict_prompt = llm.generate_structured.call_args_list[1].kwargs["prompt"]
+    recorded_spans = verdict_prompt.split("Recorded TOOL Spans in Execution Order:\n", 1)[1].rsplit("\n\nJSON:", 1)[0]
+    assert json.loads(recorded_spans) == [
+        {"name": "submit_refund", "input": "{'amount_cents': 7200}", "status": "OK", "output": rejection},
+        {"name": "submit_refund", "input": {"amount_cents": 6500}, "status": "ERROR", "error": "Service timed out"},
+    ]
 
 
 @pytest.mark.parametrize("neutral_count", [0, 1, 10])
