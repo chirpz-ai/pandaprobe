@@ -96,7 +96,9 @@ class ArgumentCorrectnessMetric(BaseMetric):
             model=model,
         )
 
-        verdicts = verdicts_result.verdicts or []
+        verdicts = verdicts_result.verdicts
+        if len(verdicts) != len(tool_calls):
+            raise ValueError(f"Expected {len(tool_calls)} argument verdicts, received {len(verdicts)}.")
         # Neutral calls must neither improve nor reduce task argument correctness.
         task_verdicts = [v for v in verdicts if v.verdict != "neutral"]
         correct_count = sum(1 for v in task_verdicts if v.verdict == "yes")
@@ -106,7 +108,7 @@ class ArgumentCorrectnessMetric(BaseMetric):
         if verdicts and not task_verdicts:
             reason = "Only Reflect rule and memory operations; no task-directed arguments to evaluate."
         else:
-            incorrect_reasons = [v.reason or "No reason provided" for v in task_verdicts if v.verdict == "no"]
+            incorrect_reasons = [v.reason for v in task_verdicts if v.verdict == "no"]
             reason_prompt = ArgumentCorrectnessTemplate.generate_reason(
                 incorrect_reasons=incorrect_reasons,
                 user_input=user_input,
