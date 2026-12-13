@@ -1,109 +1,166 @@
-"""Prompt templates for the ArgumentCorrectness metric.
+"""Default English judge prompts for argument correctness.
 
-Three-stage evaluation:
-1. **extract** -- ask the LLM to identify user input and all tool calls
-   (name, input_parameters, reasoning) from the trace.
-2. **verdicts** -- for each tool call, determine if parameters correctly
-   address the user's task.
-3. **reason** -- produce a concise overall explanation given the score
-   and list of incorrect-call reasons.
+Adapted from DeepEval (Confident AI), licensed under Apache 2.0.
 """
 
 import json
 import textwrap
 from typing import Any
 
+from app.core.evals.metrics.trace.tool_evidence import ToolCall
 from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE
 
 
 class ArgumentCorrectnessTemplate:
-    """Stateless container for prompt-building class methods."""
+    """Render the prompts used by the judge stages."""
 
     @staticmethod
     def extract_tool_calls(trace: dict[str, Any]) -> str:
         """Build the extraction prompt from a serialised trace dict."""
-        return textwrap.dedent(f"""\
-            Given a nested workflow trace whose spans may be of type \
-            `AGENT`, `TOOL`, `LLM`, `RETRIEVER`, or `OTHER`, extract:
+        return textwrap.dedent("""\
+            Extract `user_input` from the trace's top-level input and list every recorded invocation in `tool_calls`.
+            Look for TOOL spans and tool call records embedded in LLM messages. Include each invocation once when
+            both record the same call. Preserve repeated invocations when the trace records separate calls.
 
-            1. **user_input** -- the objective expressed by the user in the \
-            root span's input (trace.input or the first user message).
-            2. **tool_calls** -- a list of every tool invocation. For each \
-            tool call, include: `name` (tool name), `parameters` (the \
-            input/arguments passed to the tool, e.g. from span.input, \
-            input_parameters, or arguments), and `reasoning` (any \
-            reasoning or context from the trace, if available).
+            For each invocation, preserve the exact `name` and `parameters`. Use null for missing arguments.
+            Include `type`, `description`, `reasoning`, and `output` only when recorded for that call.
+            Preserve failures and tool calls regardless of their name. Return an empty list when no calls are recorded.
 
-            Look for spans with kind `TOOL` and any spans whose input \
-            contains tool_calls, function_call, or similar structures.
-
-            Preserve exact tool names, arguments, outputs, and evidenced purpose;
-            do not omit calls based on their names.
-
-            Return **only** valid JSON with two keys: `user_input` (string) \
-            and `tool_calls` (array of objects with name, parameters, reasoning).
+            Return only a JSON object with `user_input` (string) and `tool_calls` (array).
 
             Trace:
-            {json.dumps(trace, indent=2, default=str)}
+            {trace_json}
 
             JSON:
-        """)
+            """).format(trace_json=json.dumps(trace, indent=2, default=str))
 
     @staticmethod
-    def generate_verdicts(user_input: str, tool_calls: list[Any]) -> str:
-        """Build the verdict prompt that scores each tool call's arguments."""
-        return textwrap.dedent(f"""\
-            For each tool call below, determine whether the input parameters \
-            correctly address the user's task. Consider: Are the right values \
-            passed? Are required parameters present? Do they match the user's \
-            intent?
+    def generate_verdicts(user_input: str, tool_calls: list[ToolCall]) -> str:
+        """Judge whether each tool call's arguments address the user's task."""
+        return textwrap.dedent("""\
+            For the provided list of tool calls, determine whether each tool call input parameter is relevantly and correctly addresses the input.
+
+            Please generate a list of JSON with two keys: `verdict` and `reason`.
+            For task-directed calls, the 'verdict' key should STRICTLY be either a 'yes' or 'no'. Answer 'yes' if the tool call input parameter is relevantly and correctly addresses the original input, 'no' if the tool call input parameter doesn't correctly and relevantly address the original input.
+            The 'reason' is the reason for the verdict.
+            Provide a 'reason' ONLY if the answer is 'no'.
+            If a task-directed call has no input parameter, answer 'no' for the verdict and provide the reason as "No input parameter provided".
+
+
 
             {REFLECT_TOOL_GUIDANCE}
-            Return "neutral" for Reflect rule and memory operations;
-            judge task-directed arguments normally.
+            Return 'neutral' for a Reflect rule or memory operation, with a brief reason.
 
-            Return a JSON object with a single key `verdicts`: an array of \
-            objects. Each object has:
-            - `verdict`: "yes" for correct task arguments, "no" for incorrect
-              task arguments, or "neutral" for Reflect rule and memory operations.
-            - `reason`: (optional) a brief explanation for "no" or "neutral".
+            **
+            IMPORTANT: Please make sure to only return in valid and parseable JSON format, with the 'verdicts' key mapping to a list of JSON objects. Ensure all strings are closed appropriately. Repair any invalid JSON before you output it.
+            Example input:
+            "What was the highest temperature recorded in Paris in 2023?"
 
-            The order of verdicts must match the order of tool_calls.
+            Example tool calls:
+            [
+              ToolCall(
+                name="WeatherHistoryAPI",
+                description="Fetches historical weather data for a given city and date range",
+                reasoning="I need to check all 2023 temperature records for Paris to find the highest one.",
+                input_parameters={{
+                  "city_name": "Paris",
+                  "country_code": "FR",
+                  "date_range_start": "2023-01-01",
+                  "date_range_end": "2023-12-31",
+                  "data_type": "temperature_max_daily_celsius"
+                }}
+              ),
+              ToolCall(
+                name="MathAnalyzer",
+                description="Performs statistical calculations on numeric datasets",
+                reasoning="I will calculate the maximum temperature value from the daily dataset.",
+                input_parameters={{
+                  "operation": "max",
+                  "dataset_source": "WeatherHistoryAPI.daily_max_temperatures",
+                  "expected_unit": "celsius"
+                }}
+              ),
+              ToolCall(
+                name="MovieRecommender",
+                description="Recommends movies based on user mood or location",
+                reasoning="I thought Paris movies might be fun to suggest, but this is unrelated to the question.",
+                input_parameters={{
+                  "preferred_genres": ["romance", "comedy"],
+                  "setting_city": "Paris",
+                  "language_preference": "French or English"
+                }}
+              )
+            ]
 
-            User's task:
-            {user_input}
+            Example JSON:
+            {{
+              "verdicts": [
+                {{
+                  "verdict": "yes"
+                }},
+                {{
+                  "verdict": "yes"
+                }},
+                {{
+                  "reason": "Recommending romantic Parisian comedies does not help find the highest temperature in 2023.",
+                  "verdict": "no"
+                }}
+              ]
+            }}
+            ===== END OF EXAMPLE ======
 
-            Tool calls:
-            {json.dumps(tool_calls, indent=2, default=str)}
+            Generate exactly one verdict per tool call, in the order given.
+            **
+
+            Input:
+            {input}
+
+            Tool Calls:
+            {stringified_tools_called}
 
             JSON:
-        """)
+            """).format(
+            input=user_input,
+            stringified_tools_called=tool_calls,
+            REFLECT_TOOL_GUIDANCE=REFLECT_TOOL_GUIDANCE.rstrip(),
+        )
 
     @staticmethod
-    def generate_reason(
-        incorrect_reasons: list[str],
-        user_input: str,
-        score: float,
-    ) -> str:
-        """Build the reason prompt for the overall score."""
-        reasons_text = "\n".join(f"- {r}" for r in incorrect_reasons) if incorrect_reasons else "(none)"
-        return textwrap.dedent(f"""\
-            Given the user's task, the overall argument correctness score, \
-            and the reasons for any incorrect tool calls, produce a concise \
-            one- or two-sentence explanation for the score.
+    def generate_reason(incorrect_reasons: list[str | None], user_input: str, score: float) -> str:
+        """Explain the argument score using the negative verdict reasons."""
+        return textwrap.dedent("""\
+            Given the argument correctness score, the list of reasons of incorrect tool calls, and the input, provide a CONCISE reason for the score. Explain why it is not higher, but also why it is at its current score. You can mention tool calls or input, but do not mention an output or a response.
+            If there is nothing incorrect, just say something positive with an upbeat encouraging tone (but don't overdo it otherwise it gets annoying).
 
-            Return **only** valid JSON with a single key: `reason` (string).
 
-            User's task:
-            {user_input}
 
-            Score: {score:.2f}
+            **
+            IMPORTANT: Please make sure to only return in JSON format, with the 'reason' key providing the reason. Ensure all strings are closed appropriately. Repair any invalid JSON before you output it.
 
-            Reasons for incorrect calls:
-            {reasons_text}
+            Example:
+            Example JSON:
+            {{
+              "reason": "The score is <argument_correctness_score> because <your_reason>."
+            }}
+            ===== END OF EXAMPLE ======
+            **
+
+
+            Argument Correctness Score:
+            {score}
+
+            Reasons why the score can't be higher based on incorrect tool calls:
+            {incorrect_tool_calls_reasons}
+
+            Input:
+            {input}
 
             JSON:
-        """)
+            """).format(
+            incorrect_tool_calls_reasons=incorrect_reasons,
+            input=user_input,
+            score=f"{score:.2f}",
+        )
 
     @classmethod
     def get_prompt_preview(cls) -> dict[str, str]:
@@ -117,7 +174,7 @@ class ArgumentCorrectnessTemplate:
             "extract": cls.extract_tool_calls(sample_trace),
             "verdicts": cls.generate_verdicts(
                 user_input="<extracted_user_input>",
-                tool_calls=[{"name": "<tool>", "parameters": {"key": "value"}, "reasoning": "<reasoning>"}],
+                tool_calls=[ToolCall(name="<tool>", parameters={"key": "value"}, reasoning="<reasoning>")],
             ),
             "reason": cls.generate_reason(
                 incorrect_reasons=["<reason_for_incorrect_call>"], user_input="<extracted_user_input>", score=0.75
