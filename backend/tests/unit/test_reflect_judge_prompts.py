@@ -6,7 +6,9 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
+from app.core.evals.metrics import get_metric
 from app.core.evals.metrics.trace.argument_correctness.metric import ArgumentCorrectnessMetric
 from app.core.evals.metrics.trace.argument_correctness.schema import (
     ArgumentCorrectnessReason,
@@ -14,11 +16,14 @@ from app.core.evals.metrics.trace.argument_correctness.schema import (
     ToolCallContext,
 )
 from app.core.evals.metrics.trace.argument_correctness.template import ArgumentCorrectnessTemplate
+from app.core.evals.metrics.trace.confidence.schema import ConfidenceVerdict
 from app.core.evals.metrics.trace.confidence.template import ConfidenceTemplate
 from app.core.evals.metrics.trace.plan_adherence.template import PlanAdherenceTemplate
+from app.core.evals.metrics.trace.plan_quality.template import PlanQualityTemplate
 from app.core.evals.metrics.trace.step_efficiency.template import StepEfficiencyTemplate
 from app.core.evals.metrics.trace.task_completion.template import TaskCompletionTemplate
 from app.core.evals.metrics.trace.tool_correctness.template import ToolCorrectnessTemplate
+from app.core.evals.metrics.trace.tool_evidence import ToolCall, format_tools
 from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE
 from app.core.traces.entities import Trace
 
@@ -55,7 +60,9 @@ def test_extraction_preserves_task_directed_commands_and_failures(name):
         (ArgumentCorrectnessTemplate, "verdicts"),
         (StepEfficiencyTemplate, "score"),
         (ConfidenceTemplate, "evaluate"),
+        (PlanAdherenceTemplate, "extract_plan"),
         (PlanAdherenceTemplate, "score"),
+        (PlanQualityTemplate, "score"),
     ],
 )
 def test_judges_receive_one_optional_neutrality_note(template, stage):
@@ -76,6 +83,18 @@ def test_memory_only_outcome_does_not_demonstrate_task_completion():
     prompt = TaskCompletionTemplate.generate_verdict("Save a report", "Wrote a proposed rule")
     assert "Reflect rule and memory operations alone show no task progress" in prompt
     assert "not proof that a task failure was corrected" in prompt
+
+
+@pytest.mark.parametrize("recorded_type", [{}, {"type": "MCP"}, {"type": "web_search_call"}])
+def test_tool_evidence_renders_types_only_when_recorded(recorded_type):
+    tool = ToolCall(name="search", parameters={"query": "refund policy"}, **recorded_type)
+    assert json.loads(format_tools([tool])) == [
+        {"name": "search", "input_parameters": {"query": "refund policy"}, **recorded_type}
+    ]
+    if recorded_type:
+        assert f'type="{recorded_type["type"]}"' in repr(tool)
+    else:
+        assert "type=" not in repr(tool)
 
 
 @pytest.fixture
@@ -144,3 +163,34 @@ async def test_no_tool_arguments_keeps_existing_behavior(trace):
     assert result.reason == "No tool calls in trace; nothing to evaluate."
     assert result.metadata["verdicts"] == []
     llm.generate_structured.assert_awaited_once()
+
+
+async def test_argument_correctness_requires_a_verdict_for_each_extracted_call(trace):
+    llm = AsyncMock()
+    llm.generate_structured.side_effect = [
+        ToolCallContext(user_input="Refund the order", tool_calls=[{"name": "refund", "parameters": {"amount": 50}}]),
+        ArgumentVerdicts(verdicts=[]),
+    ]
+    with pytest.raises(ValueError, match="Expected 1 argument verdicts, received 0"):
+        await ArgumentCorrectnessMetric().evaluate(trace, llm)
+    assert llm.generate_structured.await_count == 2
+
+
+@pytest.mark.parametrize("metric_name", ["plan_adherence", "plan_quality"])
+async def test_plan_metrics_skip_scoring_when_no_plan_is_evidenced(trace, metric_name):
+    async def judge(*, prompt, response_schema, model):
+        if response_schema.__name__ == "Task":
+            return response_schema(task="Refund the order")
+        return response_schema(plan=[])
+
+    llm = AsyncMock(generate_structured=AsyncMock(side_effect=judge))
+    result = await get_metric(metric_name)().evaluate(trace, llm)
+    assert result.score == 1.0
+    assert result.metadata["plan"] == [] and result.metadata["success"] is True
+    assert llm.generate_structured.await_count == 2
+
+
+@pytest.mark.parametrize("score", [-1, 7.5, 11])
+def test_confidence_verdict_requires_an_integer_in_the_rubric_range(score):
+    with pytest.raises(ValidationError):
+        ConfidenceVerdict.model_validate({"score": score, "reason": "Trace evidence"})
