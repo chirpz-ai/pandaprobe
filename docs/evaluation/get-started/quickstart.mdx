@@ -39,7 +39,7 @@ The fastest way to evaluate is directly from the dashboard. You pick a trace (or
     Click **Submit**. PandaProbe creates an eval run with status `PENDING` and dispatches the work to a background worker.
   </Step>
   <Step title="Review the score">
-    Open the trace once the run completes. You should see a score with a numeric value, a computation status, a human-readable reason, and structured metadata explaining how the score was produced. For `task_completion`, `metadata.success` records whether the score meets its threshold.
+    Open the trace once the run completes. The score record shows its computation status, value, reason, and metadata. For `task_completion`, `metadata.success` records whether the numeric score meets its threshold. If a judge returns a failed score due to missing evidence, check `metadata.missing_evidence` for the [required trace fields](/evaluation/types/metrics#required-trace-evidence).
   </Step>
 </Steps>
 

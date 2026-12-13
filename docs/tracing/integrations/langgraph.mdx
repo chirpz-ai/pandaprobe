@@ -100,6 +100,8 @@ const result = await graph.invoke(
 | `on_tool_start` / `on_tool_end` | `TOOL` | Tool name, input, output |
 | `on_retriever_start` / `on_retriever_end` | `RETRIEVER` | Retrieval queries and results |
 
+LangGraph uses the shared LangChain callback [message format](/tracing/integrations/langchain#recorded-message-content).
+
 ### Token usage
 
 Token usage is extracted from LangChain's `usage_metadata` (primary) or legacy `llm_output.token_usage` (fallback). The mapping is: `input_tokens` → `prompt_tokens`, `output_tokens` → `completion_tokens`. Reasoning tokens are subtracted from `output_tokens` when present.

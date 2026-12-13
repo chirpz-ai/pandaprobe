@@ -89,7 +89,7 @@ Scores are what you inspect in the dashboard, query through the API, trend over 
 | Field | Description |
 |---|---|
 | `name` | The metric that produced it (e.g., `task_completion`) |
-| `value` | The score value as a string (e.g., `"0.85"`) |
+| `value` | The score value as a string (e.g., `"0.85"`) or `null` when computation fails |
 | `data_type` | `NUMERIC` (0–1 float), `BOOLEAN` (`true`/`false`), or `CATEGORICAL` |
 | `source` | `AUTOMATED` (from eval run), `ANNOTATION` (human), or `PROGRAMMATIC` (SDK) |
 | `status` | `SUCCESS`, `FAILED`, or `PENDING` |
@@ -110,6 +110,8 @@ Scores can originate from three places:
 Each metric has a **default threshold** that defines what counts as passing. A score at or above the threshold is considered successful.
 
 The public eval-run API does not expose a threshold override. Apply your own quality bar when consuming scores if you need a different cutoff.
+
+Reflect applies its own [configured thresholds](/reflect/configuration) to the numeric scores. The default `task_completion` threshold is `0.5`, and Reflect treats scores strictly below the configured threshold as breaches.
 
 <Info>
   Score `status` describes computation success, not evaluation quality. Trace metrics normally store their threshold comparison in `metadata.success`; session metrics return aggregation details instead.

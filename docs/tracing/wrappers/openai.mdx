@@ -117,7 +117,7 @@ for await (const chunk of stream) {
 }
 ```
 
-Streaming is fully supported. The wrapper records `completion_start_time` on the first chunk for time-to-first-token tracking. Chunks are reduced to a single response for the span output.
+The wrapper records `completion_start_time` on the first chunk for time-to-first-token tracking. It assembles text deltas into the assistant message's `content` and refusal deltas into its `refusal` field. A refusal-only stream still records the assistant message, with `content: null` and the full refusal text.
 
 ## Responses API
 
@@ -141,8 +141,8 @@ const response = await client.responses.create({
 
 **What gets traced**
 
-- Input: `instructions` plus `input`, normalized to messages with typed content arrays
-- Output: response messages with typed content arrays. Text parts use `type: "text"` and preserve fields such as annotations and logprobs.
+- Input: `instructions` plus `input`, normalized to messages with typed content arrays. Text parts use `{"type": "text", "text": "..."}`.
+- Output: response messages with typed content arrays. Text parts use the same `text` type and preserve fields such as annotations and logprobs.
 - Token usage: `input_tokens` mapped to prompt tokens, `output_tokens` mapped to completion tokens, plus detail fields
 - Reasoning summaries extracted from reasoning output items
 - Model parameters: `max_output_tokens`, `temperature`, `top_p`, `reasoning`, and related fields

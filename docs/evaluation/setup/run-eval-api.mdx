@@ -43,6 +43,11 @@ Returns metrics available for standalone trace runs. `loop_detection` is exclude
     "name": "tool_correctness",
     "description": "Evaluates whether the agent selected appropriate tools for the task.",
     "category": "trace"
+  },
+  {
+    "name": "contextual_relevancy",
+    "description": "Evaluates how relevant the statements returned by retriever spans are to the user input.",
+    "category": "trace"
   }
 ]
 ```
@@ -202,6 +207,18 @@ GET /evaluations/trace-runs/{run_id}/scores
 ```
 
 Returns all trace scores produced by a specific eval run.
+
+When a judge is missing required evidence, its score record has `status: "FAILED"`, `value: null`, and `metadata.missing_evidence`. For example, a Faithfulness score on a trace without retrieved documents can include these fields:
+
+```json
+{
+  "name": "faithfulness",
+  "status": "FAILED",
+  "value": null,
+  "reason": "Missing evaluation evidence: retrieval_context.",
+  "metadata": {"missing_evidence": ["retrieval_context"]}
+}
+```
 
 ### Retry failed metrics
 

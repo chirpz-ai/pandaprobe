@@ -102,9 +102,11 @@ LLM spans use the same standard `messages` format in both SDKs:
   </Tab>
 </Tabs>
 
-At the trace level, `input` contains only the last user message and `output` contains only the last assistant message. This convention is enforced automatically by wrappers, integrations, and the `@trace` decorator.
+Traces recorded by wrappers and agent integrations typically surface the last user message in `input` and the final assistant message in `output`. LLM spans can retain the full exchange. When recording a custom trace for text evaluation, put the request and final reply at the trace level. See [required trace evidence](/evaluation/types/metrics#required-trace-evidence).
 
-The OpenAI Responses and Bedrock Converse wrappers record message `content` as an array of typed parts. Both use `{"type": "text", "text": "..."}` for text and `input_image` for image inputs. Bedrock image parts retain the native `image` payload, and the wrappers preserve fields such as OpenAI annotations and Bedrock citations alongside their content. Other integrations can emit plain strings for text-only messages.
+The OpenAI Responses and Bedrock Converse wrappers record message `content` as an array of typed parts. Both use `{"type": "text", "text": "..."}` for text and `input_image` for image inputs. Bedrock image parts retain the native `image` payload, and the wrappers preserve fields such as OpenAI annotations and Bedrock citations alongside their content.
+
+OpenAI Agents and the LangChain-family callbacks store text-only content as a plain string and use `type: "text"` for text parts in mixed content. A refusal can be recorded as an assistant message's `refusal` field or a `refusal` block. When re-importing historical traces for text evaluation, convert native OpenAI `input_text` and `output_text` blocks to `type: "text"`.
 
 <Note>
   The messages format is validated but non-conforming data is accepted with a warning. You can pass arbitrary JSON as input/output if needed.

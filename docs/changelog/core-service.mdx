@@ -6,11 +6,28 @@ rss: true
 
 Release history for the **PandaProbe Core Platform**.
 
-Latest release: `v0.9.0`
+Core service version `v0.11.0`
 
-<Update label="Unreleased" tags={["Licensing"]}>
-  - Starting with v0.10.0, the core platform uses **AGPL-3.0-only** to keep future improvements open. Earlier releases retain Apache-2.0, and the SDKs remain MIT-licensed.
-  - Community remains free to self-host. [Enterprise licensing](https://www.pandaprobe.com/contact) offers alternative terms.
+<Update label="v0.11.0" tags={["Evaluation", "Reflect"]}>
+  ### Built-in trace judges
+
+  - Added Answer Relevancy, Contextual Relevancy, Faithfulness, and Summarization to the dashboard, API, and CLI. The four judges use DeepEval prompts and scoring rules with evidence drawn from PandaProbe traces.
+  - Updated Task Completion, Step Efficiency, Plan Adherence, Plan Quality, Argument Correctness, and Tool Correctness with DeepEval judge prompts and structured responses. Confidence now uses a G-Eval rubric and saves the judge's integer rating on the 0–1 scale.
+  - Argument Correctness sends recorded tool results and errors directly to the verdict judge, so an argument rejected by a tool remains visible even if extraction omits the result.
+  - Missing user text, assistant text, or retrieval results now produce a failed score with `value: null` and `metadata.missing_evidence` for the new judges when that evidence is required. Contextual Relevancy and Faithfulness read document outputs from `RETRIEVER` spans.
+  - The judges treat Reflect rule and memory operations as neutral while preserving task-directed actions and their results as evidence.
+
+  See the [trace metrics reference](/evaluation/types/metrics#trace-metrics) for requirements, scoring, and metadata.
+</Update>
+
+<Update label="v0.10.0" description="2026-12-02" tags={["Licensing"]}>
+  ### Core platform licensing
+
+  - The core platform moved to **AGPL-3.0-only** in this release to keep future improvements open. Earlier core releases retain Apache-2.0. The SDKs remain MIT-licensed.
+  - The release container images include the corresponding source archive and license.
+  - The Community edition remains free to self-host. [Enterprise licensing](https://www.pandaprobe.com/contact) offers alternative terms.
+
+  See the [v0.10.0 GitHub release](https://github.com/chirpz-ai/pandaprobe/releases/tag/v0.10.0).
 </Update>
 
 <Update label="v0.9.0" description="2026-11-26" tags={["Billing", "Dashboard"]}>

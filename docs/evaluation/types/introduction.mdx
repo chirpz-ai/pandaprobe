@@ -15,11 +15,11 @@ PandaProbe evaluates the traces your agent has already recorded. **Trace evaluat
 
 Trace metrics answer focused questions about an execution: did the agent complete the task, select the right tools, supply correct arguments, and follow its plan?
 
-Seven metrics use **LLM-as-judge** analysis. Most separate extraction from judgment: first identify the task, tool calls, or plan, then evaluate that evidence. For example, `task_completion` extracts the user's objective and the agent's factual outcome before scoring how well they match. `confidence` judges the trace in a single call.
+Eleven trace metrics use **LLM-as-judge** analysis. Most extract the evidence before judging it. For example, `task_completion` compares the user's objective with the agent's recorded outcome, and `answer_relevancy` judges each statement in the final reply against the request. `confidence` judges the trace in a single call.
 
 **Coherence** uses input and output embeddings to measure semantic alignment without a judge-generation call.
 
-The ninth trace metric, **loop detection**, compares an output with recent outputs in the same session. It combines semantic and lexical similarity and runs as a session-evaluation signal. It is not available for standalone trace runs.
+**Loop detection** compares an output with recent outputs in the same session. It combines semantic and lexical similarity and runs only as a session-evaluation signal.
 
 See [trace metrics](/evaluation/types/metrics#trace-metrics) for the calculations, scoring guides, and metadata for each metric.
 
@@ -52,9 +52,11 @@ You can customize these weights in the dashboard or pass `signal_weights` throug
 
 ## Read the result
 
-Evaluation runs execute asynchronously. Each selected metric produces a score for each target, with a value, reason, and supporting metadata. Built-in scores range from 0 to 1; higher values indicate better results on the measured dimension.
+Evaluation runs execute asynchronously. Each selected metric produces a score record for each target, with a status, reason, and supporting metadata. Built-in numeric scores range from 0 to 1, with higher values indicating better results on the measured dimension.
 
 Score `status` describes whether computation succeeded. A `SUCCESS` status can accompany a low value. Read the value and reason together, and use metadata to inspect extracted evidence, individual verdicts, or per-trace signals.
+
+If a metric requires evidence that the trace lacks, its score record can have `status: "FAILED"` and `value: null`. Check `metadata.missing_evidence` for the [required trace fields](/evaluation/types/metrics#required-trace-evidence).
 
 <Note>
   Some metrics return 1.0 when there is nothing to evaluate, such as a missing plan or no evaluable signals. Check the reason and metadata before treating a high score as evidence of successful behavior.

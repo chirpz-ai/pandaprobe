@@ -41,7 +41,7 @@ Most trace metrics use **LLM-as-judge**: they extract clean inputs from the trac
 
 Apply `contextual_relevancy` and `faithfulness` to retrieval traces with document outputs on their retriever spans. For `summarization`, record the source text in the trace input and the generated summary in the trace output. The summarization score is the lower of factual alignment and coverage. Coverage asks whether the summary contains enough information to answer questions the source can answer.
 
-When one of these four metrics lacks required trace text or a recorded retriever result, the evaluation records a failed score with the missing fields in `metadata.missing_evidence`. A retriever that records an empty document list still supplies a retrieval result. Both retrieval metrics require user input, and `faithfulness` also requires a final answer.
+When one of these four metrics lacks required trace text or a recorded retriever result, it records `status: "FAILED"`, `value: null`, and the missing field names in `metadata.missing_evidence`. A retriever that records an empty document list still supplies a retrieval result. See the [metric reference](/evaluation/types/metrics#trace-metrics) for scoring and required fields.
 
 ## Session evaluation
 
