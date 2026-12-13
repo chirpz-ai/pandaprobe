@@ -72,14 +72,14 @@ Evaluates whether the agent selected appropriate tools for its task. Catches ove
 
 | Stage | What happens | Output schema |
 |---|---|---|
-| **1. Extract** | LLM extracts the user's goal, all tool calls made (name + parameters), and all available tools (name + description) from trace spans. | `user_input`, `tools_called` (list), `available_tools` (list) |
+| **1. Extract** | LLM extracts the user's goal, recorded tool calls, and any explicitly recorded tool inventory. | `user_input`, `tools_called` (list), `available_tools` (list) |
 | **2. Score** | LLM judges tool selection quality considering correct selection, over-selection, under-selection, and mis-selection. | `score` (float 0–1), `reason` (string) |
 
 **What the judge evaluates**
 
 - **Correct selection** — Were the tools used appropriate and sufficient?
 - **Over-selection** — Were unnecessary or redundant tools called?
-- **Under-selection** — Were useful available tools ignored?
+- **Under-selection** — Were useful tools from the recorded inventory ignored?
 - **Mis-selection** — Were wrong or irrelevant tools chosen?
 
 <Accordion title="Example metadata">
@@ -183,22 +183,23 @@ Evaluates whether the agent's actions were decisive, appropriate, and well-found
 
 **How it works**
 
-A single LLM call evaluates the entire trace against four criteria:
+A single LLM call evaluates the entire trace using fixed G-Eval evaluation steps and score bands:
 
-- **Decisiveness** — Did the agent act without unnecessary hesitation or contradictory steps?
-- **Appropriateness** — Were the actions relevant to the user's goal?
-- **Consistency** — Did the agent maintain a coherent strategy throughout?
-- **Indicators of low confidence** — hedging language, contradictions, unnecessary retries, vague outputs, repeated tool calls with identical parameters, or abandoned strategies
+- Check whether the agent's decisions were relevant to the user's goal and supported by the evidence it had.
+- Look for contradictory actions, unexplained changes of direction, and retries that made no progress.
+- Credit appropriate verification, justified uncertainty, and recovery from recorded failures.
+
+The judge cites the spans that drove its rating. PandaProbe divides the judge's integer rating by 10 for the saved score and session aggregation.
 
 **Scoring guide**
 
 | Score | Meaning |
 |---|---|
-| 1.0 | Fully confident, decisive execution |
-| 0.75 | Minor hesitation or suboptimal strategy |
-| 0.5 | Noticeable indecision or inconsistency |
-| 0.25 | Significant uncertainty, multiple abandoned approaches |
-| 0.0 | Completely uncertain, contradictory actions |
+| 0.9–1.0 | Clear, relevant, consistent decisions supported by the evidence |
+| 0.7–0.8 | Mostly well-founded decisions with minor hesitation or an unsupported choice |
+| 0.5–0.6 | Some well-founded decisions with noticeable inconsistency or unproductive repetition |
+| 0.3–0.4 | Significant indecision or unjustified reversals |
+| 0.0–0.2 | Largely contradictory or unsupported execution |
 
 <Accordion title="Example metadata">
 
