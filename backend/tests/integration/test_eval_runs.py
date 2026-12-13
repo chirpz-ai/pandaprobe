@@ -306,7 +306,7 @@ async def test_adapted_trace_judges_persist_existing_score_metadata(client, seed
     task = "Refund order 123."
     plan = ["Verify order 123", "Submit the refund"]
     failure = "The payment provider declined the refund."
-    refund_call = {"name": "refund_order", "inputParameters": {"order_id": 123}, "output": failure}
+    refund_call = {"name": "refund_order", "inputParameters": {"order_id": 123}}
     memory_call = {"name": "reflect_bash", "parameters": {"command": "cat /rules/refunds.md"}}
     trace = await seed_trace(
         status="ERROR",
@@ -399,6 +399,7 @@ async def test_adapted_trace_judges_persist_existing_score_metadata(client, seed
     assert "\n".join(plan) in by_schema["PlanAdherenceScore"] and "\n".join(plan) in by_schema["PlanQualityScore"]
     assert failure in by_schema["TaskAndOutcome"]
     assert '"order_id": 123' in by_schema["ArgumentVerdicts"] and task in by_schema["ArgumentVerdicts"]
+    assert failure in by_schema["ArgumentVerdicts"]
     assert "when supported by the recorded inventory" in by_schema["ToolSelectionScore"]
     confidence_prompt = by_schema["ConfidenceVerdict"]
     assert "Rubric:\n0-2:" in confidence_prompt and "Cite the specific spans" in confidence_prompt
