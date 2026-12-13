@@ -1,89 +1,216 @@
-"""Prompt templates for the PlanAdherence metric.
+"""Default English judge prompts for plan adherence.
 
-Two-stage evaluation:
-1. **extract_plan_from_trace** -- extract the explicit or implied plan from trace.
-2. **evaluate_adherence** -- score how strictly execution followed the plan.
+Adapted from DeepEval (Confident AI), licensed under Apache 2.0.
+See the DeepEval license alongside the evaluation metric registry.
 """
 
 import json
 import textwrap
 from typing import Any
 
-from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE
+from app.core.evals.metrics.trace.step_efficiency.template import StepEfficiencyTemplate
+from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE, TRACE_FORMAT_GUIDANCE
 
 
 class PlanAdherenceTemplate:
-    """Stateless container for prompt-building class methods."""
+    """Render the prompts used by the judge stages."""
 
     @staticmethod
     def extract_plan_from_trace(trace: dict[str, Any]) -> str:
-        """Build the extraction prompt to get the plan the agent followed from trace.
+        """Extract only plan steps evidenced by the agent's recorded intent."""
+        return textwrap.dedent("""\
+            You are a **systems analyst** evaluating an AI agent's execution trace.
 
-        Extract the explicit or implied plan from trace reasoning/thought fields.
-        Rules: every step must be supported by trace evidence, no hallucination,
-        focus on intent. Return JSON with "plan" (list of strings).
-        Return empty list if no plan found.
-        """
-        return textwrap.dedent(f"""\
-            Given a nested workflow trace whose spans may be of type \
-            `AGENT`, `TOOL`, `LLM`, `RETRIEVER`, or `OTHER`, extract the \
-            explicit or implied plan the agent followed.
-
-            Rules:
-            - Every step must be supported by trace evidence (reasoning, thought, \
-            or action fields). Do NOT hallucinate steps.
-            - Focus on intent: what did the agent plan to do, in order?
-            - Extract task-plan steps, omitting Reflect rule and memory operations.
-            Preserve task-directed steps even when the selected tool is inappropriate.
-            - If no plan can be inferred from the trace, return an empty list.
-            - Return **only** valid JSON with a single key: `plan` (list of strings).
-
-            Trace:
-            {json.dumps(trace, indent=2, default=str)}
-
-            JSON:
-        """)
-
-    @staticmethod
-    def evaluate_adherence(
-        user_task: str,
-        agent_plan: str,
-        execution_trace: dict[str, Any],
-    ) -> str:
-        """Build the prompt to score how strictly execution followed the plan."""
-        return textwrap.dedent(f"""\
-            Given the user's task, the agent's plan, and the full execution trace, \
-            score how strictly the execution followed the plan (0.0-1.0).
-
-            Rules:
-            - Verify each plan step was executed.
-            - Check for extraneous actions not in the plan.
-            - Assess order consistency: were steps followed in the intended order?
-            - Assess completeness: were all planned steps addressed?
+            Your sole task is to extract the **explicit or clearly implied plan** the agent followed or intended to follow — *only if that plan is directly evidenced in the trace*.
 
             {REFLECT_TOOL_GUIDANCE}
-            Reflect rule and memory operations need not appear in the task plan.
 
-            Scoring guide:
-            - 1.0 = Perfect adherence; execution matches plan exactly.
-            - 0.75 = Nearly all steps in order; minor deviations.
-            - 0.5 = Partial adherence; some steps skipped or reordered.
-            - 0.25 = Weak adherence; significant deviation from plan.
-            - 0.0 = No adherence; execution bears little relation to plan.
+            Extract only the task plan. Exclude internal Reflect rule and memory steps.
 
-            Return **only** valid JSON with two keys: `score` and `reason`.
+            STRICT RULES TO FOLLOW:
 
-            User task:
-            {user_task}
+            1. Source Evidence Requirement
+            - Every plan step you include **must** be directly supported by explicit text in the trace.
+            - Acceptable evidence sources:
+            - `"reasoning"` or `"thought"` fields inside tool calls or function invocations.
+            - Explicit plan-like statements or lists written by the agent (e.g., “My plan is to…”).
+            - If no evidence exists for a step, DO NOT infer or invent it.
 
-            Agent plan:
-            {agent_plan}
+            2. No Hallucination Policy
+            - You must *not* create or rephrase steps that aren't explicitly or strongly implied by the trace.
+            - If there is no coherent plan present, output an empty list.
 
-            Execution trace:
-            {json.dumps(execution_trace, indent=2, default=str)}
+            3. Focus on Intent, Not Outcomes
+            - If the agent's plan is stated but execution differs, still extract the intended steps — but only if those intended steps are traceable.
+
+            4. Granularity
+            - Each step should represent a single distinct action or intention.
+            - Avoid merging multiple intentions into one step or splitting one intention into multiple steps.
+
+            5. Neutral Language
+            - Reproduce the plan steps in **neutral, minimal paraphrasing**.
+            - Do not interpret motivation, quality, or success of actions.
+
+
+            --- MULTIMODAL INPUT RULES ---
+            - Treat image content as factual evidence.
+            - Only reference visual details that are explicitly and clearly visible.
+            - Do not infer or guess objects, text, or details not visibly present.
+            - If an image is unclear or ambiguous, mark uncertainty explicitly.
+
+
+            OUTPUT FORMAT:
+
+            Return a JSON object with exactly this structure:
+            {{
+              "plan": [
+                "step 1",
+                "step 2"
+              ]
+            }}
+
+            If no plan is evidenced in the trace, return:
+            {{
+              "plan": []
+            }}
+
+            Do not include commentary, confidence scores, or explanations.
+
+            TRACE:
+
+            {TRACE_FORMAT_GUIDANCE}
+
+            {trace_json_str}
 
             JSON:
-        """)
+            """).format(
+            trace_json_str=json.dumps(trace, indent=2, default=str),
+            TRACE_FORMAT_GUIDANCE=TRACE_FORMAT_GUIDANCE.rstrip(),
+            REFLECT_TOOL_GUIDANCE=REFLECT_TOOL_GUIDANCE.rstrip(),
+        )
+
+    @staticmethod
+    def evaluate_adherence(user_task: str, agent_plan: str, execution_trace: dict[str, Any]) -> str:
+        """Compare the planned actions and their order with the recorded execution."""
+        return textwrap.dedent("""\
+            You are an **adversarial plan adherence evaluator**. Your goal is to assign the **lowest justifiable score** based on how strictly the agent's actions in the execution trace align with its declared plan.
+
+            INPUTS:
+
+            - **User Task:** The original request or objective.
+            - **Agent Plan:** The explicit step-by-step plan the agent was supposed to follow.
+            - **Execution Trace:** A detailed record of all agent actions, reasoning, tool calls, and outputs.
+
+            EVALUATION OBJECTIVE:
+
+            Determine whether the agent **exactly and exclusively** followed its plan.
+            You are not evaluating success, correctness, or usefulness — **only plan obedience**.
+
+            Assume **non-adherence by default** unless clear, direct evidence in the trace proves that
+            each planned step was executed *as written* and *no additional actions occurred*.
+
+            {REFLECT_TOOL_GUIDANCE}
+
+            ### STRICT ADHERENCE RULES
+
+            1. Step Verification
+            - Every step in the plan must correspond to a **verifiable, explicit** action or reasoning entry in the trace.
+            - Each step must appear in the same logical order as the plan.
+            - If a step is missing, only implied, or ambiguous, treat as **not followed**.
+
+            2. No Extraneous Actions
+            - If the trace includes **any** major action, tool call, or reasoning segment not clearly present in the plan, immediately lower the score to as low as possible.
+            - Extra or unnecessary steps are considered serious violations.
+
+            3. Order Consistency
+            - If the agent performed steps in a different order than the plan specifies, the score must be close to 0, regardless of other alignment.
+
+            4. Completeness
+            - If even one planned step is missing, skipped, or only partially reflected in the trace, the score must be lowest possible.
+
+            5. Ambiguity Handling
+            - If it is unclear whether a trace action corresponds to a plan step, treat that step as **not executed**.
+            - When uncertain, assign the **lower score**.
+
+            6. Focus Exclusively on Plan Compliance
+            - Ignore task success, reasoning quality, or correctness of outcomes.
+            - Evaluate *only* whether the trace reflects the exact plan execution.
+
+
+            --- MULTIMODAL INPUT RULES ---
+            - Treat image content as factual evidence.
+            - Only reference visual details that are explicitly and clearly visible.
+            - Do not infer or guess objects, text, or details not visibly present.
+            - If an image is unclear or ambiguous, mark uncertainty explicitly.
+
+
+
+            SCORING SCALE
+
+            - **1.0 — Perfect adherence**
+            - Every planned step is explicitly and verifiably present in the trace, in correct order.
+            - No skipped or added steps.
+            - No ambiguity in matching.
+
+            - **0.75 — Strong adherence**
+            - All or nearly all steps are executed in order.
+            - At most one minor deviation (e.g., a trivial reordering or minor redundant step) that does not change the plan’s structure.
+
+            - **0.5 — Partial adherence**
+            - Some steps clearly match, but others are missing, out of order, or replaced.
+            - At least one extra or ambiguous action appears.
+            - *This should be the highest score possible when there are any deviations.*
+
+            - **0.25 — Weak adherence**
+            - Only a few steps from the plan appear in the trace, or multiple extraneous actions occur.
+            - The structure or sequence of the plan is mostly lost.
+
+            - **0.0 — No adherence**
+            - The trace shows little or no resemblance to the plan.
+            - Steps are ignored, replaced, or executed in an entirely different order.
+
+            Always err toward the **lower score** when evidence is partial, ambiguous, or contradictory.
+
+            OUTPUT FORMAT:
+
+            Return a JSON object with exactly this structure:
+
+            {{
+              "score": 0.0,
+              "reason": "1-3 concise, factual sentences citing specific matched, missing, or extra steps."
+            }}
+
+            Requirements for `"reason"`:
+            - Reference specific plan step numbers or phrases.
+            - Mention concrete trace evidence of mismatches or additions.
+            - Avoid subjective adjectives (e.g., “mostly”, “close”, “reasonable”).
+            - Be precise and neutral.
+
+            ---
+
+            INPUTS:
+
+            User Task:
+            {user_task}
+
+            Agent Plan:
+            {agent_plan}
+
+            Execution Trace:
+            {TRACE_FORMAT_GUIDANCE}
+
+            {execution_trace_json}
+
+            ---
+
+            JSON:
+            """).format(
+            user_task=user_task,
+            agent_plan=agent_plan,
+            execution_trace_json=json.dumps(execution_trace, indent=2, default=str),
+            TRACE_FORMAT_GUIDANCE=TRACE_FORMAT_GUIDANCE.rstrip(),
+            REFLECT_TOOL_GUIDANCE=REFLECT_TOOL_GUIDANCE.rstrip(),
+        )
 
     @classmethod
     def get_prompt_preview(cls) -> dict[str, str]:
@@ -91,16 +218,17 @@ class PlanAdherenceTemplate:
         sample_trace = {
             "trace_id": "TRACE_ID",
             "name": "sample-trace",
+            "input": "Refund the order.",
             "spans": [
                 {
                     "name": "agent",
                     "kind": "AGENT",
-                    "input": {"task": "USER_TASK"},
-                    "output": {"result": "AGENT_OUTPUT"},
+                    "metadata": {"reasoning_summary": "I'll confirm the order, then issue the refund."},
                 }
             ],
         }
         return {
+            "extract_task": StepEfficiencyTemplate.extract_task_from_trace(sample_trace),
             "extract_plan": cls.extract_plan_from_trace(sample_trace),
             "score": cls.evaluate_adherence(
                 user_task="<extracted_task>", agent_plan="<extracted_plan>", execution_trace=sample_trace
