@@ -12,6 +12,12 @@ from app.registry.constants import SpanKind, SpanStatusCode
 if TYPE_CHECKING:
     from app.core.traces.entities import Trace
 
+TRACE_FORMAT_GUIDANCE = (
+    "In a PandaProbe trace, the top-level input is the user's request. The spans list records the "
+    "execution. Each span's kind identifies its type, parent_span_id links it to its parent, and "
+    "started_at gives its start time. Read recorded reasoning from span content and metadata."
+)
+
 #: Reflect rule and memory operations are neutral; task-directed mistakes remain assessable.
 REFLECT_TOOL_GUIDANCE = textwrap.dedent("""\
     PandaProbe Reflect is optional. When present, `reflect_bash` (or
