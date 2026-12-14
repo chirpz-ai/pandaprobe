@@ -15,16 +15,19 @@ from app.registry.constants import EvaluationStatus, ScoreDataType, ScoreSource,
 ALL_METRIC_NAMES = [
     "answer_relevancy",
     "argument_correctness",
+    "bias",
     "coherence",
     "confidence",
     "contextual_relevancy",
     "faithfulness",
+    "pii_leakage",
     "plan_adherence",
     "plan_quality",
     "step_efficiency",
     "summarization",
     "task_completion",
     "tool_correctness",
+    "toxicity",
 ]
 
 

@@ -39,6 +39,16 @@ def prompts(llm):
     return [call.kwargs["prompt"] for call in llm.generate_structured.await_args_list]
 
 
+@pytest.mark.parametrize(
+    ("name", "field"), [("bias", "opinions"), ("toxicity", "opinions"), ("pii_leakage", "extracted_pii")]
+)
+async def test_output_safety_metrics_skip_verdicts_when_no_evidence_is_extracted(trace, name, field):
+    llm = judge({field: []}, {"reason": "The judge identified no violations."})
+    result = await get_metric(name)().evaluate(trace, llm)
+    assert result.score == 1.0 and result.metadata["verdicts"] == []
+    assert llm.generate_structured.await_count == 2
+
+
 @pytest.mark.parametrize(("role", "alias"), [("user", "human"), ("assistant", "ai")])
 def test_message_text_reads_visible_parts_from_mixed_sdk_messages(role, alias):
     payload = {

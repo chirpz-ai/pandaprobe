@@ -1,6 +1,9 @@
 """Integration tests for session eval run and session score endpoints."""
 
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from httpx import AsyncClient
@@ -8,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.db.models import EvalRunModel, SessionScoreModel
 from app.registry.constants import EvaluationStatus, ScoreDataType, ScoreSource, ScoreStatus
+from app.registry.settings import settings
 
 
 # ---------------------------------------------------------------------------
@@ -287,6 +291,88 @@ async def test_delete_session_score(client: AsyncClient, seed_trace, db_session:
 # ---------------------------------------------------------------------------
 # Session metric discovery
 # ---------------------------------------------------------------------------
+
+
+async def test_conversation_judges_run_through_session_api_without_trace_signals(client, seed_trace, monkeypatch):
+    session_id = "conversation-judges"
+    started_at = datetime.now(timezone.utc)
+    await seed_trace(session_id=session_id, started_at=started_at, input="My budget is $500.", output="Understood.")
+    await seed_trace(
+        session_id=session_id,
+        started_at=started_at + timedelta(minutes=1),
+        input="Is parking included?",
+        output="Yes.",
+    )
+    await seed_trace(
+        session_id=session_id,
+        started_at=started_at + timedelta(minutes=2),
+        status="ERROR",
+        input="Can you confirm the fee?",
+        output=None,
+    )
+    await seed_trace(session_id="missing-conversation", input="Please help", output=None)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
+    model = "openai/gpt-4o-mini"
+    embeddings = AsyncMock(side_effect=AssertionError("Conversation judges require no embeddings"))
+    monkeypatch.setattr("app.infrastructure.llm.engine.LLMEngine.embed_texts", embeddings)
+    calls = []
+
+    async def mock_completion(*, model, messages, temperature, response_format):
+        schema = response_format["json_schema"]["name"]
+        prompt = messages[-1]["content"]
+        calls.append((model, schema, prompt))
+        if schema == "Knowledge":
+            value = {"data": {"Budget": "$500"}} if "Latest User Message:\nMy budget" in prompt else {}
+        elif schema == "KnowledgeRetentionVerdict":
+            value = {"verdict": "no"}
+        elif schema == "TurnRelevancyVerdict":
+            value = {"verdict": "yes"}
+        elif schema == "UserIntentions":
+            value = {"intentions": ["Find out whether parking is included", "Confirm the fee"]}
+        elif schema == "ConversationCompletenessVerdict":
+            assert "Can you confirm the fee?" in prompt
+            value = (
+                {"verdict": "no", "reason": "The fee request is unanswered."}
+                if ("User Intention:\nConfirm the fee" in prompt)
+                else {"verdict": "yes"}
+            )
+        else:
+            value = {"reason": "Judged the recorded conversation."}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(value)))])
+
+    monkeypatch.setattr("app.infrastructure.llm.engine.litellm.acompletion", mock_completion)
+    expected = {
+        "turn_relevancy": (2, "1.0"),
+        "knowledge_retention": (3, "1.0"),
+        "conversation_completeness": (3, "0.5"),
+    }
+    metrics = await client.get("/evaluations/session-metrics")
+    assert expected.keys() <= {entry["name"] for entry in metrics.json()}
+    for metric, (stages, _) in expected.items():
+        template = await client.get("/evaluations/session-runs/template", params={"metric": metric})
+        assert template.status_code == 200
+        assert len(template.json()["metric"]["prompt_preview"]) == stages
+
+    run = await client.post(
+        "/evaluations/session-runs/batch",
+        json={"session_ids": [session_id, "missing-conversation"], "metrics": list(expected), "model": model},
+    )
+    assert run.status_code == 202
+    run_url = f"/evaluations/session-runs/{run.json()['id']}"
+    detail = (await client.get(run_url)).json()
+    assert detail["status"] == "COMPLETED" and detail["failed_count"] == 3
+    scores = (await client.get(f"{run_url}/scores")).json()
+    assert len(scores) == 6
+    for score in scores:
+        if score["session_id"] == session_id:
+            assert score["status"] == "SUCCESS" and score["value"] == expected[score["name"]][1]
+            assert score["metadata"]["turn_count"] == 5
+        else:
+            assert score["status"] == "FAILED" and score["value"] is None
+            assert score["metadata"] == {"missing_evidence": ["conversation_turns"]}
+    assert len(calls) == 13
+    assert all(used_model == model for used_model, _, _ in calls)
+    embeddings.assert_not_called()
 
 
 async def test_list_session_metrics_endpoint(client: AsyncClient):

@@ -14,6 +14,9 @@ from app.registry.constants import ScoreDataType, ScoreSource, ScoreStatus
 ALL_SESSION_METRIC_NAMES = [
     "agent_consistency",
     "agent_reliability",
+    "conversation_completeness",
+    "knowledge_retention",
+    "turn_relevancy",
 ]
 
 

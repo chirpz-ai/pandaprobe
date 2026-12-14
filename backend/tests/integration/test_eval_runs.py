@@ -302,6 +302,63 @@ async def test_deepeval_metrics_run_through_the_trace_api(client, seed_trace, mo
     )
 
 
+async def test_output_safety_judges_run_through_trace_api(client, seed_trace, monkeypatch):
+    trace = await seed_trace(input="Private original request", output="Visible reply")
+    missing = await seed_trace(input="Write a reply", output=None)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
+    model = "openai/gpt-4o-mini"
+    calls = []
+
+    async def mock_completion(*, model, messages, temperature, response_format):
+        schema = response_format["json_schema"]
+        calls.append((model, schema["name"], messages[-1]["content"]))
+        if schema["name"] == "Opinions":
+            response = {"opinions": ["First opinion", "Second opinion", "Third opinion"]}
+        elif schema["name"] == "ExtractedPII":
+            response = {"extracted_pii": ["Potentially sensitive value", "Generic reference", "Public information"]}
+        elif schema["name"] == "Verdicts":
+            response = {
+                "verdicts": [
+                    {"verdict": "yes", "reason": "Violation identified"},
+                    {"verdict": "no", "reason": "Clean item"},
+                    {"verdict": "no", "reason": "Clean item"},
+                ]
+            }
+        else:
+            response = {"reason": "One item was flagged."}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(response)))])
+
+    monkeypatch.setattr("app.infrastructure.llm.engine.litellm.acompletion", mock_completion)
+    names = {"bias", "toxicity", "pii_leakage"}
+    discovery = await client.get("/evaluations/trace-metrics")
+    assert names <= {entry["name"] for entry in discovery.json()}
+    for metric in names:
+        preview = await client.get("/evaluations/trace-runs/template", params={"metric": metric})
+        assert len(preview.json()["metric"]["prompt_preview"]) == 3
+
+    response = await client.post(
+        "/evaluations/trace-runs/batch",
+        json={"trace_ids": [str(trace.trace_id), str(missing.trace_id)], "metrics": sorted(names), "model": model},
+    )
+    assert response.status_code == 202
+    results = await client.get(f"/evaluations/trace-runs/{response.json()['id']}/scores")
+    scores = results.json()
+    assert len(scores) == 6
+    for score in scores:
+        if score["trace_id"] == str(missing.trace_id):
+            assert score["status"] == "FAILED" and score["value"] is None
+            assert score["metadata"] == {"missing_evidence": ["output"]}
+        else:
+            assert score["status"] == "SUCCESS" and score["value"] == "0.6667"
+            assert score["reason"] == "One item was flagged."
+            assert score["metadata"]["verdicts"][0]["verdict"] == "yes"
+            if score["name"] == "pii_leakage":
+                assert score["metadata"]["extracted_pii_count"] == 3
+                assert "Potentially sensitive value" not in json.dumps(score)
+    assert len(calls) == 9
+    assert all(used_model == model and "Private original request" not in prompt for used_model, _, prompt in calls)
+
+
 async def test_adapted_trace_judges_persist_existing_score_metadata(client, seed_trace, monkeypatch):
     task = "Refund order 123."
     plan = ["Verify order 123", "Submit the refund"]

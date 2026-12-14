@@ -2,7 +2,7 @@
 
 ## DeepEval
 
-PandaProbe includes evaluation templates adapted from DeepEval (Confident AI Inc.), which is distributed under the Apache License, Version 2.0. [Upstream source revision](https://github.com/confident-ai/deepeval/tree/895258baaa72f63be9d1970814499b84b157e29d).
+PandaProbe includes evaluation templates adapted from DeepEval (Confident AI Inc.), which is distributed under the Apache License, Version 2.0. [Initial source revision](https://github.com/confident-ai/deepeval/tree/895258baaa72f63be9d1970814499b84b157e29d) · [Conversation and output safety source revision](https://github.com/confident-ai/deepeval/tree/3c4c77eb4f368eb09d3128e54d494625622842d7).
 
 ```text
 
