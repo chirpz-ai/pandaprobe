@@ -60,11 +60,11 @@ async def test_create_session_eval_run_no_sessions(client: AsyncClient):
 
 
 async def test_create_batch_session_eval_run(client: AsyncClient, seed_trace):
-    await seed_trace(session_id="sess-batch-1")
+    await seed_trace(session_id="support:ticket-1")
     resp = await client.post(
         "/evaluations/session-runs/batch",
         json={
-            "session_ids": ["sess-batch-1"],
+            "session_ids": ["support:ticket-1"],
             "metrics": ["agent_reliability", "agent_consistency"],
         },
     )
@@ -73,6 +73,19 @@ async def test_create_batch_session_eval_run(client: AsyncClient, seed_trace):
     assert data["status"] == "PENDING"
     assert data["target_type"] == "SESSION"
     assert set(data["metric_names"]) == {"agent_reliability", "agent_consistency"}
+
+
+async def test_create_batch_session_eval_run_rejects_encoded_session_id(client: AsyncClient, seed_trace):
+    await seed_trace(session_id="support:ticket-1")
+    resp = await client.post(
+        "/evaluations/session-runs/batch",
+        json={
+            "session_ids": ["support%3Aticket-1"],
+            "metrics": ["agent_reliability"],
+        },
+    )
+    assert resp.status_code == 422
+    assert "No traces found for session IDs: support%3Aticket-1" in resp.text
 
 
 async def test_create_batch_session_eval_run_empty_ids(client: AsyncClient):

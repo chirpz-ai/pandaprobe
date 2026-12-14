@@ -532,6 +532,16 @@ class EvalService:
             raise ValidationError("At least one session ID is required.")
 
         unique_ids = list(dict.fromkeys(session_ids))
+        existing_ids = set(
+            await self._session.scalars(
+                select(TraceModel.session_id)
+                .where(TraceModel.project_id == project_id, TraceModel.session_id.in_(unique_ids))
+                .distinct()
+            )
+        )
+        missing_ids = [session_id for session_id in unique_ids if session_id not in existing_ids]
+        if missing_ids:
+            raise ValidationError(f"No traces found for session IDs: {', '.join(missing_ids)}")
         resolved_model = _resolve_model(model)
 
         run_filters: dict[str, Any] = {"session_ids": unique_ids}
