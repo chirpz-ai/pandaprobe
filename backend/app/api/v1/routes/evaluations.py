@@ -342,6 +342,15 @@ class SessionEvalRunFilters(BaseModel):
     min_trace_count: int | None = Field(default=None, ge=1, description="Minimum traces in a session.")
 
 
+class SessionEvalRunTemplate(BaseModel):
+    """Pre-filled template for one session metric."""
+
+    metric: MetricInfo
+    filters: SessionEvalRunFilters
+    sampling_rate: float
+    model: str | None
+
+
 class CreateSessionEvalRunRequest(BaseModel):
     """Create a filter-based session eval run."""
 
@@ -992,6 +1001,28 @@ async def get_available_session_metrics(
 # ---------------------------------------------------------------------------
 # Session eval runs
 # ---------------------------------------------------------------------------
+
+
+@router.get("/session-runs/template", response_model=SessionEvalRunTemplate)
+async def get_session_eval_run_template(
+    metric: str = Query(description="Session metric name to build the template for"),
+    ctx: ApiContext = Depends(require_project),
+) -> SessionEvalRunTemplate:
+    """Return a pre-filled eval run template for a single session metric.
+
+    Auth: ``Bearer`` + ``X-Project-ID`` | ``X-API-Key`` + ``X-Project-Name``
+    """
+    from app.infrastructure.llm.engine import LLMEngine
+    from app.registry.exceptions import ValidationError
+
+    if metric not in list_session_metrics():
+        raise ValidationError(f"Unknown session metric: {metric}")
+    return SessionEvalRunTemplate(
+        metric=_metric_to_info(get_metric_info(metric, session=True)),
+        filters=SessionEvalRunFilters(),
+        sampling_rate=1.0,
+        model=LLMEngine().default_model,
+    )
 
 
 @router.post("/session-runs", status_code=202, response_model=EvalRunResponse)
