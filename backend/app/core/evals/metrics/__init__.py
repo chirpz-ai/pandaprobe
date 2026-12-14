@@ -98,13 +98,13 @@ def get_session_metric_summary(name: str) -> dict[str, Any]:
     }
 
 
-def get_metric_info(name: str) -> dict[str, Any]:
+def get_metric_info(name: str, *, session: bool = False) -> dict[str, Any]:
     """Return full metadata about a registered metric.
 
     Includes prompt_preview (expensive: instantiates metric and builds
     sample prompts). Use get_metric_summary() for list endpoints.
     """
-    cls = get_metric(name)
+    cls = get_session_metric(name) if session else get_metric(name)
     instance = cls()
     return {
         "name": instance.name,
@@ -119,20 +119,26 @@ def _import_builtin_metrics() -> None:
     """Force-import every built-in trace metric module to trigger registration."""
     import app.core.evals.metrics.trace.answer_relevancy.metric  # noqa: F401
     import app.core.evals.metrics.trace.argument_correctness.metric  # noqa: F401
+    import app.core.evals.metrics.trace.bias.metric  # noqa: F401
     import app.core.evals.metrics.trace.coherence.metric  # noqa: F401
     import app.core.evals.metrics.trace.confidence.metric  # noqa: F401
     import app.core.evals.metrics.trace.contextual_relevancy.metric  # noqa: F401
     import app.core.evals.metrics.trace.faithfulness.metric  # noqa: F401
     import app.core.evals.metrics.trace.loop_detection.metric  # noqa: F401
+    import app.core.evals.metrics.trace.pii_leakage.metric  # noqa: F401
     import app.core.evals.metrics.trace.plan_adherence.metric  # noqa: F401
     import app.core.evals.metrics.trace.plan_quality.metric  # noqa: F401
     import app.core.evals.metrics.trace.step_efficiency.metric  # noqa: F401
     import app.core.evals.metrics.trace.summarization.metric  # noqa: F401
     import app.core.evals.metrics.trace.task_completion.metric  # noqa: F401
     import app.core.evals.metrics.trace.tool_correctness.metric  # noqa: F401
+    import app.core.evals.metrics.trace.toxicity.metric  # noqa: F401
 
 
 def _import_builtin_session_metrics() -> None:
     """Force-import every built-in session metric module to trigger registration."""
     import app.core.evals.metrics.session.agent_consistency.metric  # noqa: F401
     import app.core.evals.metrics.session.agent_reliability.metric  # noqa: F401
+    import app.core.evals.metrics.session.conversation_completeness.metric  # noqa: F401
+    import app.core.evals.metrics.session.knowledge_retention.metric  # noqa: F401
+    import app.core.evals.metrics.session.turn_relevancy.metric  # noqa: F401
