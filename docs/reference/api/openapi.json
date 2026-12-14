@@ -2703,6 +2703,68 @@
         ]
       }
     },
+    "/evaluations/session-runs/template": {
+      "get": {
+        "tags": [
+          "evaluations"
+        ],
+        "summary": "Get Session Eval Run Template",
+        "description": "Return a pre-filled eval run template for a single session metric.\n\nAuth: ``Bearer`` + ``X-Project-ID`` | ``X-API-Key`` + ``X-Project-Name``",
+        "operationId": "get_session_eval_run_template_evaluations_session_runs_template_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "OrganizationID": []
+          },
+          {
+            "ApiKey": []
+          },
+          {
+            "ProjectID": []
+          },
+          {
+            "ProjectName": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "metric",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Session metric name to build the template for",
+              "title": "Metric"
+            },
+            "description": "Session metric name to build the template for"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionEvalRunTemplate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/evaluations/session-runs": {
       "post": {
         "tags": [
@@ -6675,6 +6737,40 @@
         "type": "object",
         "title": "SessionEvalRunFilters",
         "description": "Filters for session-level evaluation runs."
+      },
+      "SessionEvalRunTemplate": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/MetricInfo"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/SessionEvalRunFilters"
+          },
+          "sampling_rate": {
+            "type": "number",
+            "title": "Sampling Rate"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "filters",
+          "sampling_rate",
+          "model"
+        ],
+        "title": "SessionEvalRunTemplate",
+        "description": "Pre-filled template for one session metric."
       },
       "SessionScoreHistoryItem": {
         "properties": {

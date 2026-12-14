@@ -65,11 +65,11 @@ Some trace metrics use embedding or similarity analysis instead:
 
 ### Session-level metrics
 
-Session metrics evaluate an entire agent lifecycle. Instead of judging one trace, they aggregate signals from the traces in a session to answer broader questions about agent reliability and consistency.
+Session metrics evaluate an entire agent lifecycle. Conversation judges score reply relevance, retention of earlier information, and fulfillment of the user's intentions. Aggregation metrics use trace-level scores to measure reliability and consistency.
 
 Session-level aggregation is deterministic. PandaProbe first computes trace-level signals, then combines them mathematically into session scores.
 
-The two session metrics, `agent_reliability` and `agent_consistency`, use four trace-level signals:
+`agent_reliability` and `agent_consistency` use four trace-level signals.
 
 | Signal | Weight | Source metric |
 |---|---|---|
@@ -123,7 +123,7 @@ A **signal** is a trace-level score that can be reused as input for session-leve
 
 For example, session evaluation uses `confidence`, `loop_detection`, `tool_correctness`, and `coherence` as signals. These signals are computed for each trace in the session, then aggregated into `agent_reliability` and `agent_consistency`.
 
-This two-step model keeps session evaluation explainable: a low session score can be traced back to the specific traces and signals that caused it.
+Inspect the underlying traces and their signals to diagnose a low aggregation score.
 
 ## Monitors
 

@@ -392,6 +392,7 @@
                     "group": "Session Eval Runs",
                     "pages": [
                       "GET /evaluations/session-metrics",
+                      "GET /evaluations/session-runs/template",
                       "POST /evaluations/session-runs",
                       "GET /evaluations/session-runs",
                       "POST /evaluations/session-runs/batch",

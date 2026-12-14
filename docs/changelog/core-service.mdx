@@ -17,7 +17,13 @@ Core service version `v0.11.0`
   - Missing user text, assistant text, or retrieval results now produce a failed score with `value: null` and `metadata.missing_evidence` for the new judges when that evidence is required. Contextual Relevancy and Faithfulness read document outputs from `RETRIEVER` spans.
   - The judges treat Reflect rule and memory operations as neutral while preserving task-directed actions and their results as evidence.
 
-  See the [trace metrics reference](/evaluation/types/metrics#trace-metrics) for requirements, scoring, and metadata.
+  ### Conversation and reply evaluation
+
+  - Added Turn Relevancy, Knowledge Retention, and Conversation Completeness for sessions. These judges use the visible conversation reconstructed from the session's traces.
+  - Added Bias, Toxicity, and PII Leakage for trace replies. Each uses DeepEval's English prompts and scoring rules adapted to PandaProbe.
+  - All six metrics are available in the dashboard, API, and CLI. Conversation-only runs skip trace-signal computation.
+
+  See the [metrics reference](/evaluation/types/metrics) for evidence requirements, scoring, and metadata.
 </Update>
 
 <Update label="v0.10.0" description="2026-12-02" tags={["Licensing"]}>

@@ -52,10 +52,10 @@ The workflow is the same as trace evaluation: select sessions from the table, or
     Select a batch of sessions from the table, or open one session and click **Evaluate**.
   </Step>
   <Step title="Configure the eval run">
-    In the sidebar, enter a run name and select session-level metrics such as `agent_reliability` or `agent_consistency`.
+    In the sidebar, enter a run name and select session-level metrics. For chat sessions, use `turn_relevancy`, `knowledge_retention`, or `conversation_completeness` to judge the visible conversation.
   </Step>
   <Step title="Optionally customize signal weights">
-    For session evaluation, you can use **Customize signal weights** to adjust how much each trace-level signal contributes to the session score.
+    Use **Customize signal weights** to adjust how much each trace-level signal contributes to `agent_reliability` and `agent_consistency`.
   </Step>
   <Step title="Submit the run">
     Click **Submit**. PandaProbe starts the session eval run in the background and attaches scores to the selected sessions.
