@@ -44,7 +44,7 @@ class ArgumentCorrectnessTemplate:
             For task-directed calls, the 'verdict' key should STRICTLY be either a 'yes' or 'no'. Answer 'yes' if the tool call input parameter is relevantly and correctly addresses the original input, 'no' if the tool call input parameter doesn't correctly and relevantly address the original input.
             The 'reason' is the reason for the verdict.
             Provide a 'reason' ONLY if the answer is 'no'.
-            If a task-directed call has no input parameter, answer 'no' for the verdict and provide the reason as "No input parameter provided".
+            If a task-directed call has no input parameter, answer 'no' for the verdict and provide the reason as "No input parameter provided". This applies when input_parameters is omitted or is an empty object ({{}}), even when the tool accepts zero arguments and succeeds.
 
             The recorded TOOL spans below supply original inputs, results, and errors. Match them to the listed
             calls by tool name, arguments, and execution order. Use matching results and errors as evidence about
@@ -96,6 +96,11 @@ class ArgumentCorrectnessTemplate:
                   "setting_city": "Paris",
                   "language_preference": "French or English"
                 }}
+              ),
+              ToolCall(
+                name="ListWeatherSources",
+                description="Lists available weather sources and takes no arguments.",
+                input_parameters={{}}
               )
             ]
 
@@ -110,6 +115,10 @@ class ArgumentCorrectnessTemplate:
                 }},
                 {{
                   "reason": "Recommending romantic Parisian comedies does not help find the highest temperature in 2023.",
+                  "verdict": "no"
+                }},
+                {{
+                  "reason": "No input parameter provided",
                   "verdict": "no"
                 }}
               ]

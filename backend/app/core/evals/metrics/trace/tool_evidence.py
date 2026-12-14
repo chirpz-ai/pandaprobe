@@ -33,7 +33,7 @@ class ToolCall(BaseModel):
         fields = [
             f"{key}={json.dumps(value, indent=4, ensure_ascii=False)}"
             for key, value in self.judge_fields().items()
-            if value or key == "output"
+            if value or key in ("input_parameters", "output")
         ]
         return "ToolCall(\n" + textwrap.indent(",\n".join(fields), "    ") + "\n)"
 

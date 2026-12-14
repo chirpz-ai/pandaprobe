@@ -63,6 +63,8 @@ class FaithfulnessMetric(BaseMetric):
                 model=model,
             )
             verdicts = judgment.verdicts
+            if len(verdicts) != len(claims):
+                raise ValueError(f"Expected {len(claims)} faithfulness verdicts, received {len(verdicts)}.")
 
         passing_count = sum(v.verdict in ("yes", "borderline") for v in verdicts)
         score = passing_count / len(verdicts) if verdicts else 1.0

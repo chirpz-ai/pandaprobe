@@ -137,4 +137,8 @@ class SummarizationMetric(BaseMetric):
             response_schema=AlignmentVerdicts,
             model=model,
         )
+        if len(judgment.verdicts) != len(claims):
+            raise ValueError(
+                f"Expected {len(claims)} summarization alignment verdicts, received {len(judgment.verdicts)}."
+            )
         return judgment.verdicts

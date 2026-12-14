@@ -54,6 +54,8 @@ class AnswerRelevancyMetric(BaseMetric):
                 model=model,
             )
             verdicts = judgment.verdicts
+            if len(verdicts) != len(statements):
+                raise ValueError(f"Expected {len(statements)} answer relevancy verdicts, received {len(verdicts)}.")
 
         relevant_count = sum(v.verdict in ("yes", "borderline") for v in verdicts)
         score = relevant_count / len(verdicts) if verdicts else 1.0

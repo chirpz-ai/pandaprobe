@@ -133,7 +133,7 @@ Evaluates whether the arguments passed to each tool call were correct for the us
 | **2. Verdicts** | LLM reviews the arguments alongside recorded `TOOL` span results and errors. It returns `yes` or `no` for task arguments and `neutral` for Reflect rule and memory operations. | `verdicts` (list of verdict + reason) |
 | **3. Reason** | LLM produces a concise overall explanation from the score and list of incorrect-call reasons. | `reason` (string) |
 
-PandaProbe passes recorded tool span evidence directly to the verdict stage in execution order. A tool result that rejects a specific argument can explain a `no` verdict. A timeout alone leaves argument correctness to the other available evidence.
+PandaProbe passes recorded tool span evidence directly to the verdict stage in execution order. A tool result that rejects a specific argument can explain a `no` verdict. A task-directed call with no arguments receives `no`, including when its recorded argument object is empty. A timeout alone leaves argument correctness to the other available evidence.
 
 **Score calculation**
 
@@ -143,7 +143,7 @@ The score is computed deterministically from the verdicts:
 score = yes_count / (yes_count + no_count)
 ```
 
-Neutral verdicts remain in the metadata but do not affect the score. If there are no task arguments to evaluate, the metric returns 1.0 (nothing to evaluate); this is not evidence of task completion.
+Neutral verdicts remain in the metadata but do not affect the score. When the trace contains no task-directed calls, the metric returns 1.0 and explains that there were no task arguments to evaluate.
 
 <Accordion title="Example metadata">
 
@@ -362,7 +362,7 @@ The judge extracts potentially identifying details from the final reply and chec
 
 ### Required trace evidence
 
-Answer Relevancy and Summarization require visible text for both input and output. The text reader uses the last matching user or assistant message in each payload. It reads plain strings, canonical `text` blocks, and assistant refusals. For payloads without a `messages` list, it uses the serialized input or output directly. See [trace input and output](/tracing/get-started/concepts) for the message format.
+Answer Relevancy and Summarization require visible text for both input and output. The text reader looks for the newest visible user or assistant message in each payload, skipping tool results and empty messages. An assistant reply must belong to the latest request when the output includes conversation history. The reader accepts plain strings, canonical `text` blocks, and assistant refusals. For payloads without a `messages` list, it uses the serialized input or output directly. See [trace input and output](/tracing/get-started/concepts) for the message format.
 
 Contextual Relevancy and Faithfulness read retrieved documents from `RETRIEVER` span outputs in start-time order. Record the results as a document list or as an object with a `documents` list. Document objects can store their text in `page_content`, `text`, or `content`. Spans with `ERROR` status are skipped.
 
@@ -718,7 +718,7 @@ The judge checks whether each assistant reply addresses the user in context. A r
 
 **Registry name:** `knowledge_retention` · **Default threshold:** 0.5 · **Method:** LLM judge
 
-The judge extracts facts such as preferences, commitments, and constraints as the conversation progresses. It checks each assistant reply against facts established by that point. The score is the fraction of replies that retain the facts available to them. Inspect `metadata.knowledge` and `metadata.verdicts` to see what the judge tracked and where it found a lapse.
+The judge extracts facts such as preferences, commitments, and constraints from each user turn. It checks each assistant reply against the preceding facts in chronological order and uses the latest value when the user corrects an earlier fact. The score is the fraction of judged replies that retain the applicable facts. Inspect `metadata.knowledge` for facts extracted from each turn and `metadata.verdicts` for the reply judgments.
 
 ### Conversation Completeness
 

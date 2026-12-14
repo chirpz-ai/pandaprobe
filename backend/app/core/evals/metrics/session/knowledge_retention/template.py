@@ -133,7 +133,8 @@ class KnowledgeRetentionTemplate:
             1. **DO NOT hallucinate or assume new information**. Only use what's explicitly given in the Previous Knowledge.
             2. If the LLM asks for information that is already known (e.g., “Where do you live?” when the address is already provided), the verdict is `"yes"`.
             3. If the LLM is asking for clarification, confirmation, or correction of known facts, the verdict is `"no"`. (This rule is critical and takes precedence over conflicting heuristics.)
-            4. Only return a valid JSON. No extra commentary.
+            4. Previous Knowledge is in chronological order, oldest first. When a later user entry corrects an earlier fact or constraint, use the latest value for that fact. A reply that follows the correction is consistent with the user's knowledge. Keep earlier facts the user did not correct.
+            5. Only return a valid JSON. No extra commentary.
 
             ---
             **Example A**

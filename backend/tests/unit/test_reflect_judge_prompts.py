@@ -223,6 +223,28 @@ async def test_argument_correctness_requires_a_verdict_for_each_extracted_call(t
     assert llm.generate_structured.await_count == 2
 
 
+async def test_argument_correctness_renders_empty_arguments_and_applies_the_no_argument_rubric(trace):
+    calls = [
+        {"name": "list_categories", "parameters": {}},
+        {"name": "search_category"},
+    ]
+
+    async def judge(*, prompt, response_schema, model):
+        if response_schema is ToolCallContext:
+            return ToolCallContext(user_input="List the categories", tool_calls=calls)
+        if response_schema is ArgumentVerdicts:
+            assert 'name="list_categories",\n    input_parameters={}' in prompt
+            assert 'name="search_category"\n)' in prompt
+            assert "input_parameters is omitted or is an empty object ({})" in prompt
+            assert "even when the tool accepts zero arguments and succeeds" in prompt
+            return ArgumentVerdicts(verdicts=[{"verdict": "no", "reason": "No input parameter provided"}] * 2)
+        return response_schema(reason="The calls supplied no input parameters.")
+
+    llm = AsyncMock(generate_structured=AsyncMock(side_effect=judge))
+    result = await ArgumentCorrectnessMetric().evaluate(trace, llm)
+    assert result.score == 0.0
+
+
 @pytest.mark.parametrize("metric_name", ["plan_adherence", "plan_quality"])
 async def test_plan_metrics_skip_scoring_when_no_plan_is_evidenced(trace, metric_name):
     async def judge(*, prompt, response_schema, model):

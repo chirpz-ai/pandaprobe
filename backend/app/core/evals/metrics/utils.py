@@ -38,22 +38,42 @@ def to_text(value: object) -> str:
     return json.dumps(value, default=str)
 
 
+def _is_tool_result(value: object) -> bool:
+    return isinstance(value, dict) and (
+        value.get("type") in ("tool_result", "tool-result", "function_call_output", "function_response")
+        or "toolResult" in value
+        or value.get("tool_call_id") is not None
+        or value.get("tool_use_id") is not None
+    )
+
+
 def message_text(value: object, role: Literal["user", "assistant"]) -> str:
-    """Read visible text from the last message for a role or serialize a raw payload."""
+    """Read the newest visible text for a role or serialize a raw payload."""
     if not isinstance(value, dict) or not isinstance(messages := value.get("messages"), list):
         return to_text(value)
 
     roles = ("user", "human") if role == "user" else ("assistant", "ai")
     for message in reversed(messages):
-        if not isinstance(message, dict) or message.get("role") not in roles:
+        if not isinstance(message, dict) or _is_tool_result(message):
             continue
         content = message.get("content")
+        if _is_tool_result(content) or (
+            isinstance(content, list) and content and all(_is_tool_result(part) for part in content)
+        ):
+            continue
+        message_role = message.get("role")
+        if message_role not in roles:
+            if role == "assistant" and message_role in ("user", "human"):
+                break  # A new request can have no reply yet.
+            continue
         if not isinstance(content, list):
             content_text = to_text(content)
             content = [content_text] if content_text else []
 
         text_parts = []
         for part in content:
+            if _is_tool_result(part):
+                continue
             text = part
             if isinstance(part, dict):
                 part_type = part.get("type")
@@ -69,7 +89,9 @@ def message_text(value: object, role: Literal["user", "assistant"]) -> str:
                 refusal = additional_kwargs.get("refusal")
             if isinstance(refusal, str) and refusal:
                 text_parts.append(refusal)
-        return "\n".join(text_parts)
+        text = "\n".join(text_parts)
+        if text.strip():
+            return text
     return ""
 
 

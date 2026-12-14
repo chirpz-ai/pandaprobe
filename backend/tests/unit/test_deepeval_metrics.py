@@ -80,10 +80,38 @@ def test_message_text_keeps_raw_json_and_does_not_use_an_earlier_turn():
     payload = {
         "messages": [
             {"role": "assistant", "content": "Earlier answer"},
+            {"role": "user", "content": "Current request"},
             {"role": "assistant", "content": [{"type": "thinking", "text": "Internal text only"}]},
         ]
     }
     assert message_text(payload, "assistant") == ""
+
+
+@pytest.mark.parametrize(
+    "continuation",
+    [
+        {"content": "   "},
+        {"content": [{"type": "tool_result", "content": "Tool response", "tool_use_id": "call_1"}]},
+        {"content": [{"type": "function_call_output", "toolResult": {"content": [{"text": "Tool response"}]}}]},
+        {"content": {"type": "tool_result", "content": "Tool response"}},
+        {"content": "Tool response", "tool_call_id": "call_1"},
+    ],
+)
+def test_message_text_keeps_the_request_before_non_visible_user_messages(continuation):
+    payload = {"messages": [{"role": "user", "content": "User request"}, {"role": "user", **continuation}]}
+    assert message_text(payload, "user") == "User request"
+
+
+def test_message_text_keeps_the_visible_reply_within_the_latest_turn():
+    payload = {
+        "messages": [
+            {"role": "user", "content": "User request"},
+            {"role": "assistant", "content": "Visible reply"},
+            {"role": "user", "content": [{"type": "tool_result", "content": "Tool response"}]},
+            {"role": "assistant", "content": [{"type": "thinking", "text": "Internal text only"}]},
+        ]
+    }
+    assert message_text(payload, "assistant") == "Visible reply"
 
 
 @pytest.mark.parametrize(
@@ -148,11 +176,13 @@ def test_previews_preserve_upstream_rubrics_and_json_examples():
 
 
 async def test_answer_relevancy_counts_borderline_and_explains_only_no(trace):
+    request = 'Can you save the report?\nPath: {"name": "report.md"}'
     trace.input = {
         "messages": [
             {"role": "system", "content": "system prompt"},
             {"role": "user", "content": "earlier question"},
-            {"role": "user", "content": 'Can you save the report?\nPath: {"name": "report.md"}'},
+            {"role": "user", "content": request},
+            {"role": "user", "content": {"type": "tool_result", "content": "Optional tool output"}},
         ]
     }
     trace.output = {
@@ -183,8 +213,8 @@ async def test_answer_relevancy_counts_borderline_and_explains_only_no(trace):
     extraction, judgment, explanation = prompts(llm)
     assert "Text:\nSaving via reflect_bash failed.\nThe parent folder is missing." in extraction
     assert "optional memory" not in extraction and "Private reasoning" not in extraction
-    assert trace.input["messages"][-1]["content"] in judgment
-    assert "earlier question" not in judgment and "system prompt" not in judgment
+    assert request in judgment
+    assert all(text not in judgment for text in ("earlier question", "system prompt", "Optional tool output"))
     assert "Unrelated weather detail" in explanation and "Potentially useful context" not in explanation
     assert result.score == pytest.approx(2 / 3)
     assert result.metadata["verdicts"][1] == verdicts[1]
@@ -283,6 +313,38 @@ async def test_empty_findings_keep_upstream_score_and_reason_call(trace, metric,
     assert llm.generate_structured.await_count == len(responses) + 1
 
 
+@pytest.mark.parametrize("metric", ["answer_relevancy", "faithfulness", "summarization"])
+@pytest.mark.parametrize("verdict_count", [0, 1, 3])
+async def test_metrics_reject_a_mismatched_verdict_count(trace, metric, verdict_count):
+    trace.spans = [
+        Span(
+            span_id=uuid4(),
+            trace_id=trace.trace_id,
+            kind="RETRIEVER",
+            name="search",
+            output=["Returns are accepted within 30 days."],
+            started_at=trace.started_at,
+        )
+    ]
+    verdicts = {"verdicts": [{"verdict": "yes"}] * verdict_count}
+    responses = {
+        "Statements": {"statements": ["First statement", "Second statement"]},
+        "Truths": {"truths": ["Returns are accepted within 30 days."]},
+        "Claims": {"claims": ["First claim", "Second claim"]},
+        "Verdicts": verdicts,
+        "AlignmentVerdicts": verdicts,
+        "Questions": {"questions": []},
+        "Answers": {"answers": []},
+    }
+
+    async def respond(*, prompt, response_schema, model):
+        return response_schema.model_validate(responses[response_schema.__name__])
+
+    llm = AsyncMock(generate_structured=AsyncMock(side_effect=respond))
+    with pytest.raises(ValueError, match=rf"Expected 2 .* verdicts, received {verdict_count}"):
+        await get_metric(metric)().evaluate(trace, llm)
+
+
 @pytest.mark.parametrize(
     ("metric", "user_input", "output", "missing_fields"),
     [
@@ -297,6 +359,9 @@ async def test_empty_findings_keep_upstream_score_and_reason_call(trace, metric,
         ("faithfulness", None, None, ["input", "output", "retrieval_context"]),
         ("contextual_relevancy", "A request", None, ["retrieval_context"]),
         ("summarization", None, "\n", ["input", "output"]),
+        ("bias", None, "A reply", ["input"]),
+        ("toxicity", None, "A reply", ["input"]),
+        ("pii_leakage", None, "A reply", ["input"]),
     ],
 )
 async def test_metrics_require_usable_trace_evidence_before_judging(trace, metric, user_input, output, missing_fields):

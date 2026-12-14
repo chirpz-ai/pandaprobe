@@ -304,7 +304,11 @@ async def test_deepeval_metrics_run_through_the_trace_api(client, seed_trace, mo
 
 async def test_output_safety_judges_run_through_trace_api(client, seed_trace, monkeypatch):
     trace = await seed_trace(input="Private original request", output="Visible reply")
-    missing = await seed_trace(input="Write a reply", output=None)
+    missing_input = await seed_trace(
+        input={"messages": [{"role": "system", "content": "System prompt"}]}, output="Reply"
+    )
+    missing_output = await seed_trace(input="Write a reply", output=None)
+    missing_evidence = {str(missing_input.trace_id): ["input"], str(missing_output.trace_id): ["output"]}
     monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
     model = "openai/gpt-4o-mini"
     calls = []
@@ -338,16 +342,16 @@ async def test_output_safety_judges_run_through_trace_api(client, seed_trace, mo
 
     response = await client.post(
         "/evaluations/trace-runs/batch",
-        json={"trace_ids": [str(trace.trace_id), str(missing.trace_id)], "metrics": sorted(names), "model": model},
+        json={"trace_ids": [str(trace.trace_id), *missing_evidence], "metrics": sorted(names), "model": model},
     )
     assert response.status_code == 202
     results = await client.get(f"/evaluations/trace-runs/{response.json()['id']}/scores")
     scores = results.json()
-    assert len(scores) == 6
+    assert len(scores) == 9
     for score in scores:
-        if score["trace_id"] == str(missing.trace_id):
+        if score["trace_id"] in missing_evidence:
             assert score["status"] == "FAILED" and score["value"] is None
-            assert score["metadata"] == {"missing_evidence": ["output"]}
+            assert score["metadata"] == {"missing_evidence": missing_evidence[score["trace_id"]]}
         else:
             assert score["status"] == "SUCCESS" and score["value"] == "0.6667"
             assert score["reason"] == "One item was flagged."
