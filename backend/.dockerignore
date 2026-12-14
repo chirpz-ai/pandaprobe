@@ -49,6 +49,7 @@ docker-compose.yml
 docs/
 README.md
 *.md
+!THIRD_PARTY_NOTICES.md
 
 # Build artifacts
 *.pyc

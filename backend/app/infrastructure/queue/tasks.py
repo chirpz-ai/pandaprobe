@@ -197,7 +197,7 @@ async def _run_eval_run(
 
     from app.core.evals.entities import TraceScore
     from app.core.evals.metrics import get_metric
-    from app.core.evals.metrics.base import MetricResult
+    from app.core.evals.metrics.base import MetricResult, MissingEvidenceError
     from app.infrastructure.db.repositories.eval_repo import EvalRepository
     from app.infrastructure.db.repositories.trace_repo import TraceRepository
     from app.infrastructure.llm.engine import LLMEngine
@@ -274,6 +274,11 @@ async def _run_eval_run(
                         metric=metric_name,
                         error=str(exc),
                     )
+                    reason = f"Metric execution failed: {exc}"
+                    metadata = {}
+                    if isinstance(exc, MissingEvidenceError):
+                        reason = str(exc)
+                        metadata = {"missing_evidence": exc.fields}
                     failed_score = TraceScore(
                         id=uuid4(),
                         trace_id=tid,
@@ -284,9 +289,9 @@ async def _run_eval_run(
                         source=ScoreSource.AUTOMATED,
                         status=ScoreStatus.FAILED,
                         eval_run_id=run_uuid,
-                        reason=f"Metric execution failed: {exc}",
+                        reason=reason,
                         environment=trace.environment,
-                        metadata={},
+                        metadata=metadata,
                         created_at=now,
                         updated_at=now,
                     )
@@ -531,7 +536,7 @@ async def _run_session_eval(
 
     from app.core.evals.entities import SessionScore, TraceScore
     from app.core.evals.metrics import get_metric, get_session_metric
-    from app.core.evals.metrics.base import MetricResult
+    from app.core.evals.metrics.base import MetricResult, MissingEvidenceError
     from app.core.evals.metrics.utils import to_text
     from app.core.traces.entities import Span, Trace
     from app.infrastructure.db.models import SpanModel, TraceModel
@@ -567,6 +572,7 @@ async def _run_session_eval(
             raise ValueError(f"Eval run {run_id} not found")
 
         signal_weights = run.filters.get("signal_weights")
+        needs_signals = any(get_session_metric(name).requires_trace_signals for name in run.metric_names)
 
         # Phase 1 -- Per-session processing
         for sid in session_ids:
@@ -630,9 +636,10 @@ async def _run_session_eval(
                     )
                 )
 
-            # Step B -- Warm embedding cache
+            # Step B -- Warm the embedding cache for aggregation metrics.
+            signal_traces = traces if needs_signals else []
             all_texts = []
-            for t in traces:
+            for t in signal_traces:
                 inp = to_text(t.input)
                 out = to_text(t.output)
                 if inp:
@@ -648,7 +655,7 @@ async def _run_session_eval(
             # Step C -- Compute and persist trace-level signals
             precomputed_signals: dict[str, dict[str, float]] = {}
 
-            for i, trace_entity in enumerate(traces):
+            for i, trace_entity in enumerate(signal_traces):
                 tid = trace_entity.trace_id
                 trace_signals: dict[str, float] = {}
 
@@ -672,7 +679,7 @@ async def _run_session_eval(
                                 trace_entity,
                                 llm,
                                 model=run.model,
-                                session_traces=traces[:i],
+                                session_traces=signal_traces[:i],
                             )
                             score_value = result.score
 
@@ -738,7 +745,7 @@ async def _run_session_eval(
 
             await session.commit()
 
-            # Step D -- Run session metrics (pure aggregation)
+            # Step D -- Run session metrics.
             for metric_name in run.metric_names:
                 now = datetime.now(timezone.utc)
                 try:
@@ -786,6 +793,11 @@ async def _run_session_eval(
                         metric=metric_name,
                         error=str(exc),
                     )
+                    reason = f"Session metric failed: {exc}"
+                    metadata = {}
+                    if isinstance(exc, MissingEvidenceError):
+                        reason = str(exc)
+                        metadata = {"missing_evidence": exc.fields}
                     failed_entity = SessionScore(
                         id=uuid4(),
                         session_id=sid,
@@ -796,8 +808,8 @@ async def _run_session_eval(
                         source=ScoreSource.AUTOMATED,
                         status=ScoreStatus.FAILED,
                         eval_run_id=run_uuid,
-                        reason=f"Session metric failed: {exc}",
-                        metadata={},
+                        reason=reason,
+                        metadata=metadata,
                         created_at=now,
                         updated_at=now,
                     )

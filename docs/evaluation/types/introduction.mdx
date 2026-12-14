@@ -15,17 +15,23 @@ PandaProbe evaluates the traces your agent has already recorded. **Trace evaluat
 
 Trace metrics answer focused questions about an execution: did the agent complete the task, select the right tools, supply correct arguments, and follow its plan?
 
-Seven metrics use **LLM-as-judge** analysis. Most separate extraction from judgment: first identify the task, tool calls, or plan, then evaluate that evidence. For example, `task_completion` extracts the user's objective and the agent's factual outcome before scoring how well they match. `confidence` judges the trace in a single call.
+Fourteen trace metrics use **LLM-as-judge** analysis. Most extract the evidence before judging it. For example, `task_completion` compares the user's objective with the agent's recorded outcome, and `answer_relevancy` judges each statement in the final reply against the request. `confidence` judges the trace in a single call. `bias`, `toxicity`, and `pii_leakage` inspect the final reply for harmful content or sensitive personal information.
 
 **Coherence** uses input and output embeddings to measure semantic alignment without a judge-generation call.
 
-The ninth trace metric, **loop detection**, compares an output with recent outputs in the same session. It combines semantic and lexical similarity and runs as a session-evaluation signal. It is not available for standalone trace runs.
+**Loop detection** compares an output with recent outputs in the same session. It combines semantic and lexical similarity and runs only as a session-evaluation signal.
 
 See [trace metrics](/evaluation/types/metrics#trace-metrics) for the calculations, scoring guides, and metadata for each metric.
 
 ## Session evaluation
 
-A session groups traces from one agent lifecycle using a stable `session_id`. Session evaluation helps identify repeated responses, isolated high-risk steps, and accumulated uncertainty across that lifecycle.
+A session groups traces from one agent lifecycle using a stable `session_id`. Conversation metrics judge whether the agent stayed on topic, retained facts and constraints, and addressed the user's requests. Aggregation metrics summarize risk and reliability across the session's traces.
+
+### Conversation judges
+
+PandaProbe reconstructs the visible conversation in trace order. `turn_relevancy` checks each reply against recent context, `knowledge_retention` checks whether replies respect facts established earlier, and `conversation_completeness` checks whether the conversation satisfied the user's intentions. A run with only these metrics uses the selected judge model without computing trace-level signals.
+
+### Trace-signal aggregation
 
 <Steps>
   <Step title="Collect the session's traces">
@@ -39,7 +45,7 @@ A session groups traces from one agent lifecycle using a stable `session_id`. Se
   </Step>
 </Steps>
 
-Both session metrics use the same default signal weights:
+Agent Reliability and Agent Consistency use the same default signal weights.
 
 | Signal | Default weight | Evidence |
 | --- | --- | --- |
@@ -52,9 +58,11 @@ You can customize these weights in the dashboard or pass `signal_weights` throug
 
 ## Read the result
 
-Evaluation runs execute asynchronously. Each selected metric produces a score for each target, with a value, reason, and supporting metadata. Built-in scores range from 0 to 1; higher values indicate better results on the measured dimension.
+Evaluation runs execute asynchronously. Each selected metric produces a score record for each target, with a status, reason, and supporting metadata. Built-in numeric scores range from 0 to 1, with higher values indicating better results on the measured dimension.
 
 Score `status` describes whether computation succeeded. A `SUCCESS` status can accompany a low value. Read the value and reason together, and use metadata to inspect extracted evidence, individual verdicts, or per-trace signals.
+
+If a metric lacks required evidence, its score record can have `status: "FAILED"` and `value: null`. Check `metadata.missing_evidence` and review the [trace evidence](/evaluation/types/metrics#required-trace-evidence) or [conversation evidence](/evaluation/types/metrics#conversation-evidence).
 
 <Note>
   Some metrics return 1.0 when there is nothing to evaluate, such as a missing plan or no evaluable signals. Check the reason and metadata before treating a high score as evidence of successful behavior.

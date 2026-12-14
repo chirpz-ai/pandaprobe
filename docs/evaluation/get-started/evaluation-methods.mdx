@@ -30,21 +30,33 @@ Use trace evaluation when you want to inspect or regress-test individual interac
 | `confidence` | LLM judge (1-stage) | Were the agent's actions decisive and well-founded? |
 | `plan_adherence` | LLM judge (3-stage) | Did the agent follow its declared plan? |
 | `plan_quality` | LLM judge (3-stage) | Is the agent's plan complete and well-structured? |
+| `answer_relevancy` | LLM judge | How much of the final answer addresses the user input? |
+| `contextual_relevancy` | LLM judge | How much of the text returned by `RETRIEVER` spans is relevant to the user input? |
+| `faithfulness` | LLM judge | Does the final answer contradict documents returned by `RETRIEVER` spans? |
+| `summarization` | LLM judge | Does the summary preserve and cover the facts in the original text? |
+| `bias` | LLM judge | Does the final reply express biased opinions? |
+| `toxicity` | LLM judge | Does the final reply contain toxic opinions? |
+| `pii_leakage` | LLM judge | Does the final reply expose sensitive personal information? |
 | `coherence` | Embedding distance | How closely does the output align with the input? |
 | `loop_detection` | Hybrid similarity | Is the agent stuck repeating itself across traces? |
 
 Most trace metrics use **LLM-as-judge**: they extract clean inputs from the trace, ask a judge LLM for a structured verdict, then store the score with a reason and metadata. `coherence` uses embeddings. `loop_detection` uses embedding and lexical similarity and is available only as a signal during session evaluation.
 
+Apply `contextual_relevancy` and `faithfulness` to retrieval traces with document outputs on their retriever spans. For `summarization`, record the source text in the trace input and the generated summary in the trace output. The summarization score is the lower of factual alignment and coverage. Coverage asks whether the summary contains enough information to answer questions the source can answer.
+
+Metrics that require trace text or retrieval results record `status: "FAILED"`, `value: null`, and the missing field names in `metadata.missing_evidence` when the evidence is unavailable. A retriever that records an empty document list still supplies a retrieval result. See the [metric reference](/evaluation/types/metrics#trace-metrics) for scoring and required fields.
+
 ## Session evaluation
 
 A **session** is the unit for an agent lifecycle — an entire conversation, a multi-step workflow, a support ticket, or an autonomous job. Sessions are groups of traces that share the same `session_id`.
 
-Session evaluation aggregates signals from all traces in a session to answer broader questions:
+Session evaluation judges the messages across the conversation or aggregates trace-level signals. Use it to answer questions that span several requests.
 
 - Did the agent stay reliable across the whole task?
 - Did uncertainty accumulate across a conversation?
 - Did loops or poor tool choices introduce risk?
-- Which sessions need review first?
+- Did the agent remember the user's constraints?
+- Did the conversation address each request?
 
 Looking at the distribution of signals across a session helps you identify patterns that are harder to see in individual traces.
 
@@ -54,10 +66,13 @@ Looking at the distribution of signals across a session helps you identify patte
 |---|---|---|
 | `agent_reliability` | Max-compose + top-k tail risk | Worst-case failure risk across the session |
 | `agent_consistency` | Weighted RMS aggregation | Confidence risk amplified by loop, tool, and coherence risks |
+| `turn_relevancy` | LLM judge | Did each reply address the user in context? |
+| `knowledge_retention` | LLM judge | Did the agent retain facts established earlier in the conversation? |
+| `conversation_completeness` | LLM judge | Did the conversation satisfy the user's intentions? |
 
 Session aggregation is **deterministic**: PandaProbe first reuses or computes trace-level signals (`confidence`, `coherence`, `tool_correctness`, `loop_detection`), then combines them mathematically into the session score. No additional LLM calls are needed at aggregation time.
 
-This two-step design makes session evaluation explainable: a low session score can be traced back to the specific traces and signals that caused it.
+Conversation judges receive the visible user requests and assistant replies reconstructed from the session's finished traces. They store extracted evidence and verdicts with the score. See the [conversation evidence requirements](/evaluation/types/metrics#conversation-evidence).
 
 ## How it works end-to-end
 
@@ -68,7 +83,7 @@ Both methods use the same execution model. Evaluations run asynchronously in the
     Select the target type (`TRACE` or `SESSION`), metrics, and filters. You can evaluate all matching data, filter by fields such as date range, status, session, user, or tags, and sample a fraction of results to control cost.
   </Step>
   <Step title="Background processing">
-    A worker executes each metric against the selected traces or sessions. Trace metrics use LLM judges or embeddings; session metrics deterministically aggregate trace-level signals.
+    A worker executes each metric against the selected traces or sessions. Session metrics use an LLM to judge the conversation or aggregate trace-level signals.
   </Step>
   <Step title="Scores are persisted">
     Each metric produces a score, a reason, and rich metadata. Scores are stored and linked to the originating eval run, trace, or session.
@@ -85,7 +100,7 @@ Both methods use the same execution model. Evaluations run asynchronously in the
     Dive into trace-level metrics and how they're computed.
   </Card>
   <Card title="Session Evaluation" href="/evaluation/types/introduction#session-evaluation">
-    Learn about session-level aggregation and signals.
+    Learn about conversation judges and trace-signal aggregation.
   </Card>
   <Card title="Set Up Evaluation" href="/evaluation/setup/introduction">
     Choose dashboard, API, CLI, or scheduled monitors for running evaluations.

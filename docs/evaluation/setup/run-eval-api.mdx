@@ -43,6 +43,11 @@ Returns metrics available for standalone trace runs. `loop_detection` is exclude
     "name": "tool_correctness",
     "description": "Evaluates whether the agent selected appropriate tools for the task.",
     "category": "trace"
+  },
+  {
+    "name": "contextual_relevancy",
+    "description": "Evaluates how relevant the statements returned by retriever spans are to the user input.",
+    "category": "trace"
   }
 ]
 ```
@@ -53,7 +58,7 @@ Returns metrics available for standalone trace runs. `loop_detection` is exclude
 GET /evaluations/session-metrics
 ```
 
-Returns all registered session-level metrics:
+Returns the conversation judges and trace-signal aggregation metrics. Example entries:
 
 ```json
 [
@@ -66,9 +71,22 @@ Returns all registered session-level metrics:
     "name": "agent_consistency",
     "description": "Evaluates overall stability across a session.",
     "category": "session"
+  },
+  {
+    "name": "turn_relevancy",
+    "description": "Evaluates how relevant assistant replies are to the preceding conversation.",
+    "category": "session"
   }
 ]
 ```
+
+### Preview a session judge prompt
+
+```bash
+GET /evaluations/session-runs/template?metric=turn_relevancy
+```
+
+Returns the judge's stages with rendered example prompts, along with defaults for creating a session run. Use `turn_relevancy`, `knowledge_retention`, or `conversation_completeness` to preview each conversation judge.
 
 ### Check LLM provider availability
 
@@ -202,6 +220,18 @@ GET /evaluations/trace-runs/{run_id}/scores
 ```
 
 Returns all trace scores produced by a specific eval run.
+
+When a judge is missing required evidence, its score record has `status: "FAILED"`, `value: null`, and `metadata.missing_evidence`. For example, a Faithfulness score on a trace without retrieved documents can include these fields:
+
+```json
+{
+  "name": "faithfulness",
+  "status": "FAILED",
+  "value": null,
+  "reason": "Missing evaluation evidence: retrieval_context.",
+  "metadata": {"missing_evidence": ["retrieval_context"]}
+}
+```
 
 ### Retry failed metrics
 
@@ -350,7 +380,7 @@ POST /evaluations/session-runs
 | `filters.tags` | string[] | No | Match traces with ANY of these tags |
 | `filters.min_trace_count` | int | No | Minimum traces in session (≥1) |
 | `sampling_rate` | float | No | Fraction of sessions to evaluate (default: 1.0) |
-| `model` | string | No | LLM model override for trace-level signal computation |
+| `model` | string | No | LLM model override for conversation judges and missing judge-based signals |
 | `signal_weights` | object | No | Override signal weights for aggregation |
 
 **Rate limit:** 50/min

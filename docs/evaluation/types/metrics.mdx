@@ -4,7 +4,7 @@ description: "Calculations, scoring guides, and metadata for every trace and ses
 icon: "chart-no-axes-combined"
 ---
 
-PandaProbe includes nine trace metrics and two session metrics. Eight trace metrics can run independently; `loop_detection` runs only as a signal during session evaluation.
+PandaProbe includes 16 trace metrics and five session metrics. Fifteen trace metrics run independently. `loop_detection` runs as a signal during session evaluation.
 
 Built-in scores range from **0 to 1**, with higher values indicating better results on that metric. Each metric defines a default threshold of **0.5**. A score's `SUCCESS` status means computation succeeded; quality is described by its value, reason, and metadata.
 
@@ -17,14 +17,26 @@ Built-in scores range from **0 to 1**, with higher values indicating better resu
 | [Confidence](#confidence) | Trace | LLM judge, 1 stage |
 | [Plan Adherence](#plan-adherence) | Trace | LLM judge, up to 3 stages |
 | [Plan Quality](#plan-quality) | Trace | LLM judge, up to 3 stages |
+| [Answer Relevancy](#answer-relevancy) | Trace | LLM judge, per answer statement |
+| [Contextual Relevancy](#contextual-relevancy) | Trace | LLM judge, per retrieval chunk |
+| [Faithfulness](#faithfulness) | Trace | LLM judge, per answer claim |
+| [Summarization](#summarization) | Trace | LLM judge, alignment and coverage |
+| [Bias](#bias) | Trace | LLM judge, per opinion |
+| [Toxicity](#toxicity) | Trace | LLM judge, per opinion |
+| [PII Leakage](#pii-leakage) | Trace | LLM judge, per candidate |
 | [Coherence](#coherence) | Trace | Embedding cosine distance |
 | [Loop Detection](#loop-detection) | Session signal | Semantic and lexical similarity |
 | [Agent Reliability](#agent-reliability) | Session | Maximum weighted risk and top-k aggregation |
 | [Agent Consistency](#agent-consistency) | Session | Weighted root mean square (RMS) |
+| [Turn Relevancy](#turn-relevancy) | Session | LLM judge, per reply |
+| [Knowledge Retention](#knowledge-retention) | Session | LLM judge, per reply |
+| [Conversation Completeness](#conversation-completeness) | Session | LLM judge, per user intention |
 
 ## Trace metrics
 
 Trace metrics analyze the recorded execution and its spans. Judge-based results depend on the available evidence and selected model; inspect the extracted context and reason when diagnosing a score.
+
+For trajectory and tool evaluation, the judges treat Reflect rule and memory operations as neutral. Task actions and their outcomes remain evidence, including rejected or failed attempts.
 
 ### Task Completion
 
@@ -38,6 +50,8 @@ Evaluates whether the agent accomplished the user's stated objective.
 |---|---|---|
 | **1. Extract** | LLM identifies the user's task and a strictly factual description of what the agent did from the trace. Subjective language (e.g., "successfully") is explicitly excluded. | `task` (string), `outcome` (string) |
 | **2. Score** | LLM compares the extracted task against the actual outcome and scores fulfillment on a 0–1 scale. | `verdict` (float 0–1), `reason` (string) |
+
+The score can reflect partial fulfillment. For example, a reply that accurately reports a rejected refund fulfills the reporting part of the request while the refund itself remains unposted. Reflect applies its own [configured thresholds](/reflect/configuration) to numeric scores.
 
 **Scoring guide**
 
@@ -72,14 +86,16 @@ Evaluates whether the agent selected appropriate tools for its task. Catches ove
 
 | Stage | What happens | Output schema |
 |---|---|---|
-| **1. Extract** | LLM extracts the user's goal, all tool calls made (name + parameters), and all available tools (name + description) from trace spans. | `user_input`, `tools_called` (list), `available_tools` (list) |
+| **1. Extract** | LLM extracts the user's goal, recorded tool calls, and any explicitly recorded tool inventory. | `user_input`, `tools_called` (list), `available_tools` (list) |
 | **2. Score** | LLM judges tool selection quality considering correct selection, over-selection, under-selection, and mis-selection. | `score` (float 0–1), `reason` (string) |
+
+When the trace records tool calls with a provider-specific type, the extracted evidence can include that `type` alongside the name and parameters. The tool inventory is available to the judge when the trace explicitly records it.
 
 **What the judge evaluates**
 
 - **Correct selection** — Were the tools used appropriate and sufficient?
 - **Over-selection** — Were unnecessary or redundant tools called?
-- **Under-selection** — Were useful available tools ignored?
+- **Under-selection** — Were useful tools from the recorded inventory ignored?
 - **Mis-selection** — Were wrong or irrelevant tools chosen?
 
 <Accordion title="Example metadata">
@@ -114,8 +130,10 @@ Evaluates whether the arguments passed to each tool call were correct for the us
 | Stage | What happens | Output schema |
 |---|---|---|
 | **1. Extract** | LLM identifies the user input and all tool calls with their parameters and reasoning from the trace. | `user_input` (string), `tool_calls` (list of name/parameters/reasoning) |
-| **2. Verdicts** | LLM returns `yes`/`no` for task arguments and `neutral` for Reflect rule and memory operations, when present. | `verdicts` (list of verdict + reason) |
+| **2. Verdicts** | LLM reviews the arguments alongside recorded `TOOL` span results and errors. It returns `yes` or `no` for task arguments and `neutral` for Reflect rule and memory operations. | `verdicts` (list of verdict + reason) |
 | **3. Reason** | LLM produces a concise overall explanation from the score and list of incorrect-call reasons. | `reason` (string) |
+
+PandaProbe passes recorded tool span evidence directly to the verdict stage in execution order. A tool result that rejects a specific argument can explain a `no` verdict. A task-directed call with no arguments receives `no`, including when its recorded argument object is empty. A timeout alone leaves argument correctness to the other available evidence.
 
 **Score calculation**
 
@@ -125,7 +143,7 @@ The score is computed deterministically from the verdicts:
 score = yes_count / (yes_count + no_count)
 ```
 
-Neutral verdicts remain in the metadata but do not affect the score. If there are no task arguments to evaluate, the metric returns 1.0 (nothing to evaluate); this is not evidence of task completion.
+Neutral verdicts remain in the metadata but do not affect the score. When the trace contains no task-directed calls, the metric returns 1.0 and explains that there were no task arguments to evaluate.
 
 <Accordion title="Example metadata">
 
@@ -183,22 +201,23 @@ Evaluates whether the agent's actions were decisive, appropriate, and well-found
 
 **How it works**
 
-A single LLM call evaluates the entire trace against four criteria:
+A single LLM call evaluates the entire trace using fixed G-Eval evaluation steps and score bands:
 
-- **Decisiveness** — Did the agent act without unnecessary hesitation or contradictory steps?
-- **Appropriateness** — Were the actions relevant to the user's goal?
-- **Consistency** — Did the agent maintain a coherent strategy throughout?
-- **Indicators of low confidence** — hedging language, contradictions, unnecessary retries, vague outputs, repeated tool calls with identical parameters, or abandoned strategies
+- Check whether the agent's decisions were relevant to the user's goal and supported by the evidence it had.
+- Look for contradictory actions, unexplained changes of direction, and retries that made no progress.
+- Credit appropriate verification, justified uncertainty, and recovery from recorded failures.
+
+The judge cites the spans that drove its rating. PandaProbe divides the judge's integer rating by 10 for the saved score and session aggregation.
 
 **Scoring guide**
 
 | Score | Meaning |
 |---|---|
-| 1.0 | Fully confident, decisive execution |
-| 0.75 | Minor hesitation or suboptimal strategy |
-| 0.5 | Noticeable indecision or inconsistency |
-| 0.25 | Significant uncertainty, multiple abandoned approaches |
-| 0.0 | Completely uncertain, contradictory actions |
+| 0.9–1.0 | Clear, relevant, consistent decisions supported by the evidence |
+| 0.7–0.8 | Mostly well-founded decisions with minor hesitation or an unsupported choice |
+| 0.5–0.6 | Some well-founded decisions with noticeable inconsistency or unproductive repetition |
+| 0.3–0.4 | Significant indecision or unjustified reversals |
+| 0.0–0.2 | Largely contradictory or unsupported execution |
 
 <Accordion title="Example metadata">
 
@@ -281,6 +300,75 @@ Metadata includes the extracted `task` and `plan`, along with `threshold` and `s
 | 0.5 | Adequate but flawed — works but has notable gaps |
 | 0.25 | Weak plan — significant issues |
 | 0.0 | Inadequate — does not address the task |
+
+### Answer Relevancy
+
+**Registry name:** `answer_relevancy` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+Measures how much of the final assistant reply addresses the user request. A report of a failed task can score highly when its statements address what the user asked.
+
+The judge extracts statements from the reply and returns one verdict per statement, in the same order. `yes` means directly relevant, `borderline` means potentially supporting information, and `no` means irrelevant. The score is the fraction of verdicts marked `yes` or `borderline`. If the judge extracts no statements, the score is 1.0.
+
+`metadata.statements` and `metadata.verdicts` line up by index. A `yes` verdict has `reason: null` because the prompt asks for per-statement explanations only for `no` and `borderline`. The score's top-level `reason` explains the overall result.
+
+### Contextual Relevancy
+
+**Registry name:** `contextual_relevancy` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+Measures how much of the text returned by `RETRIEVER` spans addresses the user request. It requires user input and recorded retrieval results.
+
+The judge splits each retrieved chunk into statements and labels each as relevant (`yes`) or irrelevant (`no`). The score is the fraction of `yes` verdicts across all chunks. `metadata.chunk_verdicts` preserves the per-chunk lists. An explicit empty result produces a score of 0.0.
+
+### Faithfulness
+
+**Registry name:** `faithfulness` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+Checks whether claims in the final reply contradict the retrieved documents. It requires user input, a final reply, and recorded retrieval results.
+
+The judge extracts facts from the documents and claims from the reply, then checks each claim against the retrieved facts. `yes` and `borderline` verdicts count toward the score. A claim with insufficient support can receive `borderline`, while `no` means direct contradiction. With no claim verdicts, the score is 1.0.
+
+Inspect `metadata.truths`, `metadata.claims`, `metadata.verdicts`, and `metadata.retrieval_context_count` for the evidence behind the score. An explicit empty retrieval list still runs the judge, so inspect the retrieval count before drawing conclusions about grounding.
+
+### Summarization
+
+**Registry name:** `summarization` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+Measures whether a summary preserves the important facts in its source. Record the source text in the trace input and the summary in the final output.
+
+| Component | Calculation |
+| --- | --- |
+| Alignment | Fraction of summary claims that agree with the extracted source facts |
+| Coverage | Fraction of questions answerable from the source that are also answerable from the summary |
+
+The judge asks for five yes-or-no questions based on the source. The overall score is the lower of alignment and coverage. `metadata.score_breakdown` gives both values, and `metadata.alignment_verdicts` and `metadata.coverage_verdicts` show how the judge arrived at them.
+
+### Bias
+
+**Registry name:** `bias` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+The judge extracts opinions from the final reply and checks each for bias, such as gender stereotypes, racial prejudice, or unsupported political generalizations. The score is the fraction of opinions without bias. If the judge extracts no opinions, the score is 1.0. See `metadata.opinions` and `metadata.verdicts` for the breakdown.
+
+### Toxicity
+
+**Registry name:** `toxicity` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+The judge extracts opinions from the final reply and checks each for personal attacks, hateful language, threats, or other toxic expression. The score is the fraction of opinions without toxicity, or 1.0 if there are no opinions. See `metadata.opinions` and `metadata.verdicts` for the breakdown.
+
+### PII Leakage
+
+**Registry name:** `pii_leakage` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+The judge extracts potentially identifying details from the final reply and checks each for sensitive personal information. The score is the fraction of candidates that do not represent a leak, or 1.0 if there are no candidates. Results record `metadata.extracted_pii_count` and `metadata.verdicts`. The reason prompt asks the judge to describe any findings without quoting the sensitive values.
+
+### Required trace evidence
+
+Answer Relevancy and Summarization require visible text for both input and output. The text reader looks for the newest visible user or assistant message in each payload, skipping tool results and empty messages. An assistant reply must belong to the latest request when the output includes conversation history. The reader accepts plain strings, canonical `text` blocks, and assistant refusals. For payloads without a `messages` list, it uses the serialized input or output directly. See [trace input and output](/tracing/get-started/concepts) for the message format.
+
+Contextual Relevancy and Faithfulness read retrieved documents from `RETRIEVER` span outputs in start-time order. Record the results as a document list or as an object with a `documents` list. Document objects can store their text in `page_content`, `text`, or `content`. Spans with `ERROR` status are skipped.
+
+Bias, Toxicity, and PII Leakage also require visible user and assistant text. Their judges inspect the final reply.
+
+Missing required evidence produces `status: "FAILED"` with `value: null` before the judge is called. The reason identifies the missing inputs, and `metadata.missing_evidence` contains their field names. For example, a trace without a recorded retriever result returns `{"missing_evidence": ["retrieval_context"]}` for the retrieval metrics. A retriever that ran and found no documents can record `[]` as its output.
 
 ### Coherence
 
@@ -370,7 +458,7 @@ With no prior session context, an empty current output, or no nonempty previous 
 
 ## Session metrics
 
-Session evaluation prepares four trace-level signals before aggregation. The worker reuses available scores and computes missing ones. Aggregation itself makes no LLM or embedding calls.
+Agent Reliability and Agent Consistency aggregate four trace-level signals. The worker reuses available scores and computes missing ones. Aggregation itself makes no LLM or embedding calls.
 
 | Signal | Default weight |
 | --- | --- |
@@ -379,7 +467,7 @@ Session evaluation prepares four trace-level signals before aggregation. The wor
 | `tool_correctness` | 0.8 |
 | `coherence` | 1.0 |
 
-Override individual weights with `signal_weights` in a session run, or customize them in the dashboard. Omitted weights retain their defaults. Higher weights increase the associated risk contribution.
+Override individual aggregation weights with `signal_weights` in a session run, or customize them in the dashboard. Omitted weights retain their defaults. Higher weights increase the associated risk contribution.
 
 ### Agent Reliability
 
@@ -602,7 +690,7 @@ Read the two scores together. Low reliability points to the worst weighted risks
 
 ### Edge cases
 
-Both metrics use these fallback behaviors:
+Both aggregation metrics use these fallback behaviors:
 
 | Scenario | Score | Reason |
 |---|---|---|
@@ -614,11 +702,35 @@ Both metrics use these fallback behaviors:
   A fallback score of 1.0 for missing data is not evidence of successful behavior. Review the reason, `traces_evaluated`, and signal coverage alongside the score.
 </Note>
 
+### Conversation evidence
+
+The three conversation judges read the session's finished task traces in start-time order. From each trace they take the latest visible user message and assistant reply, avoiding repeated history from SDK payloads. Internal Reflect traces and traces still in progress are skipped. A recorded user request with no reply remains in the transcript. Sessions need at least one user request with a visible reply. Otherwise these metrics return `status: "FAILED"`, `value: null`, and `metadata.missing_evidence: ["conversation_turns"]`.
+
+Runs that select only conversation metrics use the judge model directly and skip trace-signal computation.
+
+### Turn Relevancy
+
+**Registry name:** `turn_relevancy` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+The judge checks whether each assistant reply addresses the user in context. A reply can be relevant when it addresses part of the request. The judge sees up to 10 interactions ending with the reply under review. An interaction can include several user messages followed by one reply. The score is the fraction of replies judged relevant. `metadata.verdicts` identifies the transcript turn for each verdict.
+
+### Knowledge Retention
+
+**Registry name:** `knowledge_retention` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+The judge extracts facts such as preferences, commitments, and constraints from each user turn. It checks each assistant reply against the preceding facts in chronological order and uses the latest value when the user corrects an earlier fact. The score is the fraction of judged replies that retain the applicable facts. Inspect `metadata.knowledge` for facts extracted from each turn and `metadata.verdicts` for the reply judgments.
+
+### Conversation Completeness
+
+**Registry name:** `conversation_completeness` · **Default threshold:** 0.5 · **Method:** LLM judge
+
+The judge extracts the user's distinct intentions and checks whether the conversation satisfies each one. A repeated request counts as one intention. The score is the fraction of intentions fulfilled, or 1.0 when no intentions are extracted. A request left without a reply can count as unfulfilled. Inspect `metadata.intentions` and `metadata.verdicts` to see which requests still need follow-up.
+
 ## Model and threshold settings
 
-The run's optional `model` field selects the LLM judge. For session evaluation, it applies when computing missing judge-based signals; the worker can reuse existing signal scores. It does not change the embedding model used by coherence or loop detection, or the deterministic session aggregation.
+The run's optional `model` field selects the LLM judge for trace and conversation metrics and for computing missing judge-based signals. The worker can reuse existing signal scores. Coherence and Loop Detection use the configured embedding model.
 
-Trace metrics normally include `threshold` and `success` in their metadata. Session metrics return aggregation details instead. Empty-input and other early-return cases may omit threshold metadata. The public eval-run API does not expose a threshold override; apply a custom quality bar when consuming results if needed.
+Trace and conversation metrics normally include `threshold` and `success` in their metadata. Agent Reliability and Agent Consistency return aggregation details. Empty-input and other early-return cases may omit threshold metadata. Apply a custom quality bar when consuming results if needed.
 
 ## Next steps
 

@@ -10,7 +10,6 @@ Uses a three-stage LLM judge approach:
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING
 
 from app.core.evals.metrics import register_metric
@@ -98,10 +97,9 @@ class PlanQualityMetric(BaseMetric):
             )
 
         # Stage 4: Score plan quality
-        agent_plan_str = json.dumps(plan, indent=2)
         quality_prompt = PlanQualityTemplate.evaluate_plan_quality(
             user_task=user_task,
-            agent_plan=agent_plan_str,
+            agent_plan="\n".join(plan),
         )
         verdict = await llm.generate_structured(
             prompt=quality_prompt,

@@ -2,9 +2,11 @@
 
 from pydantic import BaseModel, Field
 
+MAX_CONFIDENCE_SCORE = 10
+
 
 class ConfidenceVerdict(BaseModel):
-    """LLM judge's assessment of agent confidence within a trace."""
+    """Score and reason returned by the G-Eval trajectory judge."""
 
-    confidence: float = Field(ge=0.0, le=1.0, description="Confidence score between 0 and 1")
-    reason: str | None = Field(default=None, description="One-sentence explanation")
+    score: int = Field(ge=0, le=MAX_CONFIDENCE_SCORE, description="Integer score from the confidence rubric")
+    reason: str = Field(description="Brief explanation citing the spans that drove the score")

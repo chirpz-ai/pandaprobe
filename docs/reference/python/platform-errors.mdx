@@ -34,7 +34,7 @@ Catch errors at the operation boundary. Authentication errors, missing resources
 from pandaprobe.api import ApiDeadlineExceeded
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L33)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L33)
 
 ## `ApiError`
 
@@ -42,7 +42,7 @@ from pandaprobe.api import ApiDeadlineExceeded
 from pandaprobe.api import ApiError
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L10)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L10)
 
 ### Constructor
 
@@ -69,7 +69,7 @@ ApiError(message: str, *, status_code: int, request_id: str | None=None)
 from pandaprobe.api import AuthenticationError
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L17)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L17)
 
 ### Constructor
 
@@ -98,7 +98,7 @@ from pandaprobe.api import CreationOutcomeUnknown
 
 A create may have reached the server. Retrying could create a billable duplicate.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L41)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L41)
 
 ## `EvaluationFailed`
 
@@ -106,7 +106,7 @@ A create may have reached the server. Retrying could create a billable duplicate
 from pandaprobe.api import EvaluationFailed
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L45)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L45)
 
 ### Constructor
 
@@ -131,7 +131,7 @@ EvaluationFailed(run_id: str, status: str)
 from pandaprobe.api import InsufficientEvidence
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L51)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L51)
 
 ### Constructor
 
@@ -157,7 +157,7 @@ InsufficientEvidence(run_id: str, missing: list[tuple[str, str]])
 from pandaprobe.api import InvalidResponseError
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L37)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L37)
 
 ## `NotFoundError`
 
@@ -165,7 +165,7 @@ from pandaprobe.api import InvalidResponseError
 from pandaprobe.api import NotFoundError
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L21)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L21)
 
 ### Constructor
 
@@ -194,7 +194,7 @@ from pandaprobe.api import PlatformError
 
 Base class for platform API errors.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L6)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L6)
 
 ## `RateLimitError`
 
@@ -202,7 +202,7 @@ Base class for platform API errors.
 from pandaprobe.api import RateLimitError
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L25)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L25)
 
 ### Constructor
 
@@ -229,8 +229,8 @@ RateLimitError(message: str, *, status_code: int, request_id: str | None=None)
 from pandaprobe.api import TransportError
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/api/errors.py#L29)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/api/errors.py#L29)
 
 ---
 
-Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.
+Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.

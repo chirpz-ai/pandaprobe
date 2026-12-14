@@ -50,7 +50,7 @@ export default function SessionDetailPage({
 }: {
   params: Promise<{ sessionId: string }>;
 }) {
-  const { sessionId } = use(params);
+  const { sessionId: sessionPathId } = use(params);
   const router = useRouter();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -64,8 +64,6 @@ export default function SessionDetailPage({
   const [scoresOpen, setScoresOpen] = useState(false);
   const [runEvalOpen, setRunEvalOpen] = useState(false);
 
-  const hasPendingEval = useHasPendingEvalForTarget("session", sessionId);
-
   const { page, limit, offset, setPage, totalPages, set } =
     useUrlState(URL_CONFIG);
 
@@ -74,18 +72,22 @@ export default function SessionDetailPage({
     isPending,
     error,
   } = useQuery({
-    queryKey: [...queryKeys.sessions.detail(sessionId), { limit, offset }],
-    queryFn: () => getSession(sessionId, { limit, offset }),
+    queryKey: [...queryKeys.sessions.detail(sessionPathId), { limit, offset }],
+    queryFn: () => getSession(sessionPathId, { limit, offset }),
   });
+
+  const sessionId = session?.session_id ?? sessionPathId;
+  const hasPendingEval = useHasPendingEvalForTarget("session", sessionId);
 
   const scoresQuery = useQuery({
     queryKey: [...queryKeys.sessions.detail(sessionId), "scores"],
-    queryFn: () => getSessionScoresBySessionId(sessionId).catch(() => []),
+    queryFn: () => getSessionScoresBySessionId(sessionPathId).catch(() => []),
+    enabled: !!session,
   });
 
   async function handleDelete() {
     try {
-      await deleteSession(sessionId);
+      await deleteSession(sessionPathId);
       queryClient.invalidateQueries({
         queryKey: queryKeys.sessions.all(projectId),
       });

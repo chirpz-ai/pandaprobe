@@ -36,7 +36,7 @@ print(payload["trace_id"])
 from pandaprobe.schemas import ScoreData
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L174)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L174)
 
 Construct with keyword fields below. Pydantic validates the model and provides its standard serialization methods.
 
@@ -73,7 +73,7 @@ from pandaprobe import ScoreDataType
 
 Also exported from `pandaprobe.schemas`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L51)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L51)
 
 ### Values
 
@@ -89,7 +89,7 @@ Also exported from `pandaprobe.schemas`.
 from pandaprobe.schemas import SpanData
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L62)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L62)
 
 Construct with keyword fields below. Pydantic validates the model and provides its standard serialization methods.
 
@@ -137,7 +137,7 @@ from pandaprobe import SpanKind
 
 Also exported from `pandaprobe.schemas`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L28)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L28)
 
 ### Values
 
@@ -159,7 +159,7 @@ from pandaprobe import SpanStatusCode
 
 Also exported from `pandaprobe.schemas`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L38)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L38)
 
 ### Values
 
@@ -175,7 +175,7 @@ Also exported from `pandaprobe.schemas`.
 from pandaprobe.schemas import TraceData
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L120)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L120)
 
 Construct with keyword fields below. Pydantic validates the model and provides its standard serialization methods.
 
@@ -221,7 +221,7 @@ from pandaprobe import TraceStatus
 
 Also exported from `pandaprobe.schemas`.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/schemas.py#L44)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/schemas.py#L44)
 
 ### Values
 
@@ -240,7 +240,7 @@ from pandaprobe.validation import extract_last_assistant_message
 
 Extract only the last assistant message from a messages structure.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/validation.py#L119)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/validation.py#L129)
 
 ```text
 extract_last_assistant_message(output_data: Any) -> Any
@@ -258,7 +258,7 @@ from pandaprobe.validation import extract_last_user_message
 
 Extract only the last user message from a messages structure.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/validation.py#L98)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/validation.py#L108)
 
 ```text
 extract_last_user_message(input_data: Any) -> Any
@@ -276,7 +276,7 @@ from pandaprobe.validation import validate_messages_format
 
 Validate that *data* follows the standard messages schema.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/validation.py#L18)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/validation.py#L28)
 
 ```text
 validate_messages_format(data: Any, label: str) -> None
@@ -295,7 +295,7 @@ from pandaprobe.validation import warn_if_invalid_messages
 
 Log a warning if *data* doesn't follow the messages schema.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/validation.py#L72)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/validation.py#L82)
 
 ```text
 warn_if_invalid_messages(data: Any, label: str) -> None
@@ -308,4 +308,4 @@ warn_if_invalid_messages(data: Any, label: str) -> None
 
 ---
 
-Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.
+Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.

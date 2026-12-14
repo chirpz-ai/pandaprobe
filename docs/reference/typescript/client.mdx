@@ -42,7 +42,7 @@ try {
 import { Client } from "pandaprobe";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/client.ts#L71)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/client.ts#L71)
 
 ### Constructor
 
@@ -175,11 +175,11 @@ onError(callback: (exc: unknown) => void): void
 import { VERSION } from "pandaprobe";
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/version.ts#L1)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/version.ts#L1)
 
-Type: `"0.5.0"`.
+Type: `"0.7.0"`.
 
-Value: `"0.5.0"`.
+Value: `"0.7.0"`.
 
 ## `flush`
 
@@ -189,7 +189,7 @@ import { flush } from "pandaprobe";
 
 Block until all queued items are sent (delegates to the global client).
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/index.ts#L32)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/index.ts#L32)
 
 ```text
 flush(timeout?: number): Promise<void>
@@ -207,7 +207,7 @@ import { getClient } from "pandaprobe";
 
 Return the current global client.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/client.ts#L38)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/client.ts#L38)
 
 ```text
 getClient(): Client | null
@@ -221,7 +221,7 @@ import { init } from "pandaprobe";
 
 Configure and set the global PandaProbe client singleton.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/client.ts#L21)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/client.ts#L21)
 
 ```text
 init(options?: ConfigOptions): Client
@@ -239,7 +239,7 @@ import { score } from "pandaprobe";
 
 Submit a programmatic score for a trace (delegates to the global client).
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/index.ts#L48)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/index.ts#L48)
 
 ```text
 score(
@@ -265,7 +265,7 @@ import { shutdown } from "pandaprobe";
 
 Flush remaining items and release resources (delegates to the global client).
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript/src/index.ts#L40)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript/src/index.ts#L40)
 
 ```text
 shutdown(): Promise<void>
@@ -273,4 +273,4 @@ shutdown(): Promise<void>
 
 ---
 
-Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/typescript). See the [import index](/reference/typescript/overview#public-import-index) for available entry points.
+Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/typescript). See the [import index](/reference/typescript/overview#public-import-index) for available entry points.

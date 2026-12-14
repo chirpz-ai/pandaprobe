@@ -46,7 +46,7 @@ Each run tracks progress fields such as `evaluated_count` and `failed_count` so 
 
 ## Metrics
 
-A **metric** is a reusable evaluation function that scores one trace or one session. PandaProbe ships with 11 built-in metrics across two categories.
+A **metric** is a reusable evaluation function that scores one trace or one session. PandaProbe ships with [trace and session metrics](/evaluation/get-started/evaluation-methods).
 
 ### Trace-level metrics
 
@@ -65,11 +65,11 @@ Some trace metrics use embedding or similarity analysis instead:
 
 ### Session-level metrics
 
-Session metrics evaluate an entire agent lifecycle. Instead of judging one trace, they aggregate signals from the traces in a session to answer broader questions about agent reliability and consistency.
+Session metrics evaluate an entire agent lifecycle. Conversation judges score reply relevance, retention of earlier information, and fulfillment of the user's intentions. Aggregation metrics use trace-level scores to measure reliability and consistency.
 
 Session-level aggregation is deterministic. PandaProbe first computes trace-level signals, then combines them mathematically into session scores.
 
-The two session metrics, `agent_reliability` and `agent_consistency`, use four trace-level signals:
+`agent_reliability` and `agent_consistency` use four trace-level signals.
 
 | Signal | Weight | Source metric |
 |---|---|---|
@@ -89,7 +89,7 @@ Scores are what you inspect in the dashboard, query through the API, trend over 
 | Field | Description |
 |---|---|
 | `name` | The metric that produced it (e.g., `task_completion`) |
-| `value` | The score value as a string (e.g., `"0.85"`) |
+| `value` | The score value as a string (e.g., `"0.85"`) or `null` when computation fails |
 | `data_type` | `NUMERIC` (0–1 float), `BOOLEAN` (`true`/`false`), or `CATEGORICAL` |
 | `source` | `AUTOMATED` (from eval run), `ANNOTATION` (human), or `PROGRAMMATIC` (SDK) |
 | `status` | `SUCCESS`, `FAILED`, or `PENDING` |
@@ -111,6 +111,8 @@ Each metric has a **default threshold** that defines what counts as passing. A s
 
 The public eval-run API does not expose a threshold override. Apply your own quality bar when consuming scores if you need a different cutoff.
 
+Reflect applies its own [configured thresholds](/reflect/configuration) to the numeric scores. The default `task_completion` threshold is `0.5`, and Reflect treats scores strictly below the configured threshold as breaches.
+
 <Info>
   Score `status` describes computation success, not evaluation quality. Trace metrics normally store their threshold comparison in `metadata.success`; session metrics return aggregation details instead.
 </Info>
@@ -121,7 +123,7 @@ A **signal** is a trace-level score that can be reused as input for session-leve
 
 For example, session evaluation uses `confidence`, `loop_detection`, `tool_correctness`, and `coherence` as signals. These signals are computed for each trace in the session, then aggregated into `agent_reliability` and `agent_consistency`.
 
-This two-step model keeps session evaluation explainable: a low session score can be traced back to the specific traces and signals that caused it.
+Inspect the underlying traces and their signals to diagnose a low aggregation score.
 
 ## Monitors
 

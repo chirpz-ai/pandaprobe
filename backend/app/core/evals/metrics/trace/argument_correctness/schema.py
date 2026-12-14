@@ -8,12 +8,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core.evals.metrics.trace.tool_evidence import ToolCall
+
 
 class ToolCallContext(BaseModel):
     """Extracted from the trace by the first LLM call."""
 
     user_input: str = Field(description="The user's original task")
-    tool_calls: list[dict] = Field(description="Tool calls with name, parameters, and reasoning")
+    tool_calls: list[ToolCall] = Field(description="Tool calls with names, parameters, and recorded context")
 
 
 class ArgumentCorrectnessVerdict(BaseModel):

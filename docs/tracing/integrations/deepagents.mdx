@@ -107,6 +107,8 @@ const result = await agent.invoke(
 | `on_chat_model_start` / `on_llm_end` | `LLM` | Model, parameters, token usage, reasoning |
 | `on_tool_start` / `on_tool_end` | `TOOL` | Built-in tools (`write_todos`, `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `task`) and your custom tools |
 
+DeepAgents uses the shared LangChain callback [message format](/tracing/integrations/langchain#recorded-message-content).
+
 ### Sub-agent span tree
 
 DeepAgents' built-in `task` tool synchronously dispatches a declared sub-agent inside its tool body. The resulting trace tree reflects this faithfully — color-coded by `SpanKind` below:

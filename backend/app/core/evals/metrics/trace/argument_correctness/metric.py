@@ -4,7 +4,7 @@ Evaluates whether tool call arguments/parameters were correctly specified
 for the task. Uses a three-stage LLM judge approach:
 
 1. **Extract** user input and all tool calls (name, parameters, reasoning).
-2. **Verdict** per-call: yes/no for task arguments, neutral for Reflect rule and memory operations.
+2. **Verdict** per call using its arguments and recorded tool results, with neutral Reflect operations.
 3. **Reason** overall explanation from score and incorrect-call reasons.
 """
 
@@ -22,6 +22,7 @@ from app.core.evals.metrics.trace.argument_correctness.schema import (
 from app.core.evals.metrics.trace.argument_correctness.template import (
     ArgumentCorrectnessTemplate,
 )
+from app.registry.constants import SpanKind
 
 if TYPE_CHECKING:
     from app.core.traces.entities import Trace
@@ -38,7 +39,7 @@ class ArgumentCorrectnessMetric(BaseMetric):
     threshold = 0.5
     prompt_description = (
         "Three-stage LLM judge: (1) extract user input and tool calls with parameters from "
-        "the trace, (2) judge task arguments as yes/no and Reflect rule and memory operations as neutral, "
+        "the trace, (2) judge task arguments against recorded tool evidence with Reflect operations neutral, "
         "(3) compute correct/total excluding neutral verdicts and produce an overall explanation."
     )
 
@@ -85,10 +86,16 @@ class ArgumentCorrectnessMetric(BaseMetric):
                 },
             )
 
-        # Stage 2: Generate per-call verdicts
+        # Pass recorded results directly so extraction cannot omit argument rejections.
+        tool_spans = [
+            span.model_dump(mode="json", include={"name", "input", "output", "error", "status"}, exclude_none=True)
+            for span in sorted(trace.spans, key=lambda span: span.started_at)
+            if span.kind == SpanKind.TOOL
+        ]
         verdicts_prompt = ArgumentCorrectnessTemplate.generate_verdicts(
             user_input=user_input,
             tool_calls=tool_calls,
+            tool_spans=tool_spans,
         )
         verdicts_result = await llm.generate_structured(
             prompt=verdicts_prompt,
@@ -96,7 +103,9 @@ class ArgumentCorrectnessMetric(BaseMetric):
             model=model,
         )
 
-        verdicts = verdicts_result.verdicts or []
+        verdicts = verdicts_result.verdicts
+        if len(verdicts) != len(tool_calls):
+            raise ValueError(f"Expected {len(tool_calls)} argument verdicts, received {len(verdicts)}.")
         # Neutral calls must neither improve nor reduce task argument correctness.
         task_verdicts = [v for v in verdicts if v.verdict != "neutral"]
         correct_count = sum(1 for v in task_verdicts if v.verdict == "yes")
@@ -106,7 +115,7 @@ class ArgumentCorrectnessMetric(BaseMetric):
         if verdicts and not task_verdicts:
             reason = "Only Reflect rule and memory operations; no task-directed arguments to evaluate."
         else:
-            incorrect_reasons = [v.reason or "No reason provided" for v in task_verdicts if v.verdict == "no"]
+            incorrect_reasons = [v.reason for v in task_verdicts if v.verdict == "no"]
             reason_prompt = ArgumentCorrectnessTemplate.generate_reason(
                 incorrect_reasons=incorrect_reasons,
                 user_input=user_input,

@@ -34,6 +34,14 @@ class MetricResult(BaseModel):
     metadata: dict[str, Any] = {}
 
 
+class MissingEvidenceError(ValueError):
+    """Required trace evidence was absent or contained no usable text."""
+
+    def __init__(self, fields: list[str]) -> None:
+        self.fields = fields
+        super().__init__(f"Missing evaluation evidence: {', '.join(fields)}.")
+
+
 class BaseMetric(ABC):
     """Contract that every evaluation metric must fulfill.
 
@@ -89,23 +97,26 @@ class BaseMetric(ABC):
 
 
 class BaseSessionMetric(ABC):
-    """Contract for session-level aggregation metrics.
-
-    Session metrics receive precomputed per-trace signals and perform
-    pure mathematical aggregation -- they must NOT make LLM or
-    embedding calls.
+    """Contract for session metrics that aggregate signals or judge a conversation.
 
     Attributes:
         name: Machine-readable identifier (e.g. ``"agent_reliability"``).
         description: Human-readable explanation of what this metric measures.
         category: Always ``"session"``.
         threshold: Default pass/fail threshold (0-1 scale).
+        requires_trace_signals: Compute per-trace signals before evaluating the session.
     """
 
     name: str
     description: str = ""
     category: str = "session"
     threshold: float = 0.5
+    requires_trace_signals: bool = True
+
+    @classmethod
+    def get_prompt_preview(cls) -> dict[str, str]:
+        """Return judge stages rendered with sample conversation data."""
+        return {}
 
     @abstractmethod
     async def evaluate(
@@ -118,13 +129,13 @@ class BaseSessionMetric(ABC):
         signal_weights: dict[str, float] | None = None,
         precomputed_signals: dict[str, dict[str, float]] | None = None,
     ) -> MetricResult:
-        """Aggregate trace-level signals into a session score.
+        """Score a session.
 
         Args:
             session_id: The session being evaluated.
             traces: All traces in the session, ordered by ``started_at``.
-            llm: LLM engine (available but should not be called).
-            model: Model override (passed through but unused).
+            llm: Universal LLM engine for conversation judges.
+            model: Model override for judge calls.
             signal_weights: Per-signal weight overrides.
             precomputed_signals: Mapping of ``trace_id -> {signal -> score}``.
 

@@ -117,6 +117,8 @@ The adapter automatically propagates input/output from LLM spans to their parent
 - Last LLM output becomes the agent span's output
 - Last user message becomes the trace input; last assistant message becomes the trace output
 
+Text-only message content is stored as a plain string. Mixed content stays in a list with `type: "text"` on text parts, including parts received as OpenAI `input_text` or `output_text`. Generation spans also record the message's `refusal` field when present.
+
 ### Token usage mapping
 
 | OpenAI Agents Field | PandaProbe Field |

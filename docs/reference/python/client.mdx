@@ -39,7 +39,7 @@ from pandaprobe import Client
 
 PandaProbe SDK client.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/client.py#L101)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/client.py#L101)
 
 ### Constructor
 
@@ -221,10 +221,10 @@ on_error(callback: Callable[[Exception], None]) -> None
 from pandaprobe import __version__
 ```
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/_version.py#L1)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/_version.py#L1)
 
 ```text
-__version__ = '0.6.0'
+__version__ = '0.8.0'
 ```
 
 ## `flush`
@@ -235,7 +235,7 @@ from pandaprobe import flush
 
 Block until all queued items are sent (delegates to the global client).
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L52)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L52)
 
 ```text
 flush(timeout: float=30.0) -> None
@@ -253,7 +253,7 @@ from pandaprobe import get_client
 
 Return the current global client.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/client.py#L64)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/client.py#L64)
 
 ```text
 get_client() -> Client | None
@@ -267,7 +267,7 @@ from pandaprobe import init
 
 Configure and set the global PandaProbe client singleton.
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/client.py#L28)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/client.py#L28)
 
 ```text
 init(
@@ -306,7 +306,7 @@ from pandaprobe import score
 
 Submit a programmatic score for a trace (delegates to the global client).
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L66)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L66)
 
 ```text
 score(
@@ -337,7 +337,7 @@ from pandaprobe import shutdown
 
 Flush remaining items and release resources (delegates to the global client).
 
-[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python/src/pandaprobe/__init__.py#L59)
+[Source declaration](https://github.com/chirpz-ai/pandaprobe-sdk/blob/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python/src/pandaprobe/__init__.py#L59)
 
 ```text
 shutdown() -> None
@@ -345,4 +345,4 @@ shutdown() -> None
 
 ---
 
-Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/92d8c37fba00e87ac6f0104cd293990aa5d5e621/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.
+Signatures and fields are generated from the [SDK source](https://github.com/chirpz-ai/pandaprobe-sdk/tree/e3a67aedba915a1ed9cc3a38221d8452d5f939f0/libraries/python). See the [import index](/reference/python/overview#public-import-index) for available entry points.

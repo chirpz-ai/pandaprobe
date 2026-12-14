@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from app.core.evals.metrics import register_metric
 from app.core.evals.metrics.base import BaseMetric, MetricResult
-from app.core.evals.metrics.trace.confidence.schema import ConfidenceVerdict
+from app.core.evals.metrics.trace.confidence.schema import MAX_CONFIDENCE_SCORE, ConfidenceVerdict
 from app.core.evals.metrics.trace.confidence.template import ConfidenceTemplate
 
 if TYPE_CHECKING:
@@ -51,11 +51,12 @@ class ConfidenceMetric(BaseMetric):
             model=model,
         )
 
+        score = verdict.score / MAX_CONFIDENCE_SCORE
         return MetricResult(
-            score=verdict.confidence,
+            score=score,
             reason=verdict.reason,
             metadata={
                 "threshold": effective_threshold,
-                "success": verdict.confidence >= effective_threshold,
+                "success": score >= effective_threshold,
             },
         )

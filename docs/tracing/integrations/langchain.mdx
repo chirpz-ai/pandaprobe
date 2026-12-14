@@ -103,6 +103,12 @@ const result = await chain.invoke(
 | `on_tool_start` / `on_tool_end` | `TOOL` | Tool name, input, output |
 | `on_retriever_start` / `on_retriever_end` | `RETRIEVER` | Retrieval queries and results |
 
+### Recorded message content
+
+The LangChain, LangGraph, and DeepAgents callbacks use the same message serializer. Plain strings pass through directly. Text-only message parts, including OpenAI Responses text parts, are joined into a string. Mixed lists keep their typed parts and use `type: "text"` for text. In TypeScript, assistant refusals from a message or its additional keyword arguments are recorded as the message's `refusal` field.
+
+Retriever documents captured by these callbacks supply evidence for [Contextual Relevancy](/evaluation/types/metrics#contextual-relevancy) and [Faithfulness](/evaluation/types/metrics#faithfulness).
+
 ### Trace name remapping
 
 `create_agent` compiles to a LangGraph graph internally, so its root run reports `name="LangGraph"`. LCEL pipelines report `name="RunnableSequence"`. The handler rewrites both to `"LangChain"` so the trace is named consistently — custom user-given chain names are preserved.
