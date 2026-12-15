@@ -67,6 +67,8 @@ export const queryKeys = {
   analytics: {
     traces: (projectId: string, params: Record<string, unknown>) =>
       ["analytics", "traces", projectId, params] as const,
+    sessions: (projectId: string, params: Record<string, unknown>) =>
+      ["analytics", "sessions", projectId, params] as const,
     scores: (projectId: string, params: Record<string, unknown>) =>
       ["analytics", "scores", projectId, params] as const,
   },
