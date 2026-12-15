@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { SeriesChart } from "@/components/charts/SeriesChart";
 import { timeScale } from "@/components/charts/scales";
 import {
@@ -30,10 +30,10 @@ function scoreParams({ metric, filters }: ScoreProps) {
   };
 }
 
-export function ScoreTrend(props: ScoreProps) {
+export function scoreTrendQuery(props: ScoreProps) {
   const { scope, filters } = props;
   const params = { ...scoreParams(props), granularity: filters.interval };
-  const query = useQuery({
+  return queryOptions({
     queryKey: queryKeys.analytics.scores(filters.projectId, {
       scope,
       view: "trend",
@@ -44,16 +44,22 @@ export function ScoreTrend(props: ScoreProps) {
         ? getTraceScoreTrend(params)
         : getSessionScoreTrend(params),
   });
+}
+
+export function ScoreTrend(props: ScoreProps & { volume?: boolean }) {
+  const { filters, volume } = props;
+  const query = useQuery(scoreTrendQuery(props));
   const scale = timeScale(filters.from, filters.to, filters.interval);
   const data = (query.data ?? []).flatMap((row) =>
     row.bucket
       ? [
           {
             index: scale.index(row.bucket),
-            values: [row.avg_score],
-            detail:
-              formatNumber(row.count) +
-              (row.count === 1 ? " score" : " scores"),
+            values: [volume ? row.count : row.avg_score],
+            detail: volume
+              ? "Average " + scoreText(row.avg_score)
+              : formatNumber(row.count) +
+                (row.count === 1 ? " score" : " scores"),
           },
         ]
       : [],
@@ -64,13 +70,18 @@ export function ScoreTrend(props: ScoreProps) {
       empty={data.length ? undefined : "No score history for this period"}
     >
       <SeriesChart
-        title="Average score over time"
-        variant="line"
+        title={volume ? "Scoring volume over time" : "Average score over time"}
+        variant={volume ? "columns" : "line"}
         height={148}
         scale={scale}
-        series={[{ name: "Average", color: "text-brand-yellow" }]}
-        format={scoreText}
-        domain={[0, 1]}
+        series={
+          volume
+            ? [{ name: "Scores", color: "text-brand-blue" }]
+            : [{ name: "Average", color: "text-brand-yellow" }]
+        }
+        integer={volume}
+        format={volume ? formatNumber : scoreText}
+        domain={volume ? undefined : [0, 1]}
         data={data}
       />
     </ChartState>
