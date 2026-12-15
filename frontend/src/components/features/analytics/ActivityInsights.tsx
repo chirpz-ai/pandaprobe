@@ -1,9 +1,13 @@
 "use client";
 
-import type { UseQueryResult } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Legend, SeriesChart } from "@/components/charts/SeriesChart";
-import { WeekHeatmap } from "@/components/charts/WeekHeatmap";
+import { WeekHeatmap, weekCells } from "@/components/charts/WeekHeatmap";
 import { timeScale } from "@/components/charts/scales";
+import { getTraceHeatmap } from "@/lib/api/traces";
+import { getSessionHeatmap } from "@/lib/api/sessions";
+import { queryKeys } from "@/lib/query/keys";
 import type {
   AnalyticsBucket,
   SessionAnalyticsBucket,
@@ -26,16 +30,32 @@ const pair = "grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-[3fr_2fr]";
 function ActivityHeatmap({
   filters,
   unit,
-  hourly,
+  activity,
 }: {
   filters: AnalyticsFilters;
   unit: "trace" | "session";
-  hourly: UseQueryResult<AnalyticsBucket[] | SessionAnalyticsBucket[]>;
+  activity: UseQueryResult<AnalyticsBucket[] | SessionAnalyticsBucket[]>;
 }) {
-  const rows = (hourly.data ?? []).map((row) => ({
-    bucket: row.bucket,
-    count: "trace_count" in row ? row.trace_count : row.session_count,
-  }));
+  const { projectId, from, to, interval } = filters;
+  const params = { started_after: from, started_before: to };
+  // Reuse the activity chart's hourly data when available. Other intervals
+  // need only the 168 weekly counts, independent of the window length.
+  const hourly = interval === "hour";
+  const heatmap = useQuery({
+    queryKey: queryKeys.analytics.heatmap(projectId, unit, params),
+    queryFn: () =>
+      unit === "trace" ? getTraceHeatmap(params) : getSessionHeatmap(params),
+    enabled: !hourly,
+  });
+  const cells = useMemo(() => {
+    const rows = hourly
+      ? (activity.data ?? []).map((row) => ({
+          bucket: row.bucket,
+          count: "trace_count" in row ? row.trace_count : row.session_count,
+        }))
+      : (heatmap.data ?? []);
+    return weekCells(from, to, rows);
+  }, [from, to, hourly, activity.data, heatmap.data]);
   return (
     <section aria-label="Activity heatmap" className={panel}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -48,37 +68,33 @@ function ActivityHeatmap({
         </span>
       </div>
       <ChartState
-        query={hourly}
+        query={hourly ? activity : heatmap}
         empty={
-          rows.some((row) => row.count > 0)
+          cells.some((count) => count != null && count > 0)
             ? undefined
             : "No hourly activity in this period"
         }
       >
-        <WeekHeatmap
-          from={filters.from}
-          to={filters.to}
-          rows={rows}
-          unit={unit}
-        />
+        <WeekHeatmap cells={cells} unit={unit} />
       </ChartState>
     </section>
   );
 }
 
 export function SessionInsights({ filters }: { filters: AnalyticsFilters }) {
-  const hourly = useSessions({ ...filters, interval: "hour" });
-  return <ActivityHeatmap filters={filters} unit="session" hourly={hourly} />;
+  const activity = useSessions(filters);
+  return (
+    <ActivityHeatmap filters={filters} unit="session" activity={activity} />
+  );
 }
 
 export function TraceInsights({ filters }: { filters: AnalyticsFilters }) {
-  const hourly = useTraffic({ ...filters, interval: "hour" });
   const traffic = useTraffic(filters);
   const usage = useTokenUsage(filters);
   const scale = timeScale(filters.from, filters.to, filters.interval);
   return (
     <>
-      <ActivityHeatmap filters={filters} unit="trace" hourly={hourly} />
+      <ActivityHeatmap filters={filters} unit="trace" activity={traffic} />
       <div className={pair}>
         <LatencySpread query={traffic} scale={scale} />
         <TokenMix query={usage} scale={scale} />
