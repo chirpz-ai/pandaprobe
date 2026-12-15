@@ -2,7 +2,10 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AnalyticsPage from "@/app/org/[orgId]/project/[projectId]/analytics/page";
 import { tickIndices, timeScale, valueScale } from "@/components/charts/scales";
+import { WeekHeatmap, weekCells } from "@/components/charts/WeekHeatmap";
 import { histogram } from "@/components/features/analytics/ScoreCharts";
+import { alignTrends } from "@/components/features/analytics/ScoreComparison";
+import { previousPeriod } from "@/components/features/analytics/activityData";
 import { getTraceAnalytics } from "@/lib/api/traces";
 import { getSessionAnalytics } from "@/lib/api/sessions";
 import {
@@ -12,6 +15,8 @@ import {
   getSessionScoreSummary,
   getSessionScoreDistribution,
   getSessionScoreTrend,
+  getSessionScoreHistory,
+  getSessionScoreComparison,
 } from "@/lib/api/evaluations";
 
 jest.mock("@/components/providers/ProjectProvider", () => ({
@@ -25,6 +30,8 @@ jest.mock("@/lib/api/evaluations", () => ({
   getTraceScoreDistribution: jest.fn(),
   getSessionScoreSummary: jest.fn(),
   getSessionScoreTrend: jest.fn(),
+  getSessionScoreHistory: jest.fn(),
+  getSessionScoreComparison: jest.fn(),
   getSessionScoreDistribution: jest.fn(),
 }));
 
@@ -78,6 +85,10 @@ beforeEach(() => {
   jest.mocked(getSessionScoreDistribution).mockResolvedValue([perfect]);
   jest.mocked(getTraceScoreTrend).mockResolvedValue([trend]);
   jest.mocked(getSessionScoreTrend).mockResolvedValue([trend]);
+  jest.mocked(getSessionScoreHistory).mockResolvedValue([]);
+  jest
+    .mocked(getSessionScoreComparison)
+    .mockResolvedValue({ items: [], total: 0, limit: 6, offset: 0 });
 });
 
 it("keeps large totals in the chart and marks only the chosen activity button", async () => {
@@ -98,15 +109,19 @@ it("keeps large totals in the chart and marks only the chosen activity button", 
   const buttons = within(group);
   const tokens = buttons.getByRole("button", { name: "Tokens" });
   fireEvent.click(tokens);
-  expect(
-    await screen.findByRole("heading", {
-      name: "Total tokens 1,234,567,890,123",
-    }),
-  ).toBeVisible();
+  const total = await screen.findByRole("heading", {
+    name: "Total tokens 1,234,567,890,123",
+  });
+  expect(total).toBeVisible();
+  expect(group).toAppearBefore(total);
+  const chart = within(screen.getByRole("region", { name: "Activity" }));
+  expect(group).toAppearBefore(chart.getByText("Prompt"));
+  expect(group).toAppearBefore(chart.getByText("Completion"));
   expect(tokens).toHaveAttribute("aria-pressed", "true");
   expect(buttons.getAllByRole("button").map((b) => b.textContent)).toEqual([
     "Volume",
     "Errors",
+    "Error rate",
     "Latency",
     "Tokens",
   ]);
@@ -163,15 +178,25 @@ it("plots error counts, latency and stacked token usage from the existing shared
   );
   fireEvent.click(screen.getByRole("button", { name: "Errors" }));
   expect(screen.getByRole("heading", { name: "Trace errors 2" })).toBeVisible();
-  expect(screen.getByRole("slider")).toHaveAttribute(
+  expect(screen.getByRole("slider", { name: "Trace errors" })).toHaveAttribute(
     "aria-valuetext",
     expect.stringContaining("Errors 2, 20.0% of traces"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Error rate" }));
+  expect(
+    screen.getByRole("heading", { name: "Trace error rate 10.0%" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("slider", { name: "Trace error rate" }),
+  ).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Error rate 20.0%, 2 of 10 traces"),
   );
   fireEvent.click(screen.getByRole("button", { name: "Latency" }));
   expect(
     screen.getByRole("heading", { name: "Peak P99 latency —" }),
   ).toBeVisible();
-  const latency = screen.getByRole("slider");
+  const latency = screen.getByRole("slider", { name: "Trace latency" });
   expect(latency).toHaveAttribute(
     "aria-valuetext",
     expect.stringContaining("Avg 500ms, P50 450ms, P90 800ms, P99 —"),
@@ -185,7 +210,7 @@ it("plots error counts, latency and stacked token usage from the existing shared
   expect(
     screen.getByRole("heading", { name: "Total tokens 10" }),
   ).toBeVisible();
-  expect(screen.getByRole("slider")).toHaveAttribute(
+  expect(screen.getByRole("slider", { name: "Token usage" })).toHaveAttribute(
     "aria-valuetext",
     expect.stringContaining("Prompt 8, Completion 2, 10 tokens total"),
   );
@@ -202,7 +227,14 @@ it("plots error counts, latency and stacked token usage from the existing shared
   expect(topModel).toHaveTextContent("beta");
   expect(topModel.firstElementChild?.className).toBe(betaColor);
   expect(within(topModel).getByText("60.0%")).toBeInTheDocument();
-  expect(getTraceAnalytics).toHaveBeenCalledTimes(3);
+  fireEvent.click(within(models).getByRole("button", { name: "Tokens/call" }));
+  const averages = within(
+    screen.getByRole("list", { name: "Average tokens per model call" }),
+  ).getAllByRole("listitem");
+  expect(averages[0]).toHaveTextContent(/beta.*1 call.*6/);
+  expect(averages[1]).toHaveTextContent(/alpha.*3 calls.*1.3/);
+  // Three activity payloads and one hourly heatmap.
+  expect(getTraceAnalytics).toHaveBeenCalledTimes(4);
 });
 
 it("links the selected score row to its details and keeps the chart view when changing metrics", async () => {
@@ -317,8 +349,14 @@ it("scopes summary, distribution and trend queries by target, interval and range
     metric_name: score.metric_name,
     buckets: 10,
   });
+  expect(screen.getByRole("region", { name: "Activity" })).toAppearBefore(
+    screen.getByRole("region", { name: "Activity heatmap" }),
+  );
   expect(
-    screen.getByRole("heading", { name: "Session volume 4" }),
+    within(screen.getByRole("region", { name: "Activity" })).getByRole(
+      "heading",
+      { name: "Session volume 4" },
+    ),
   ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Traces / session" }));
   expect(
@@ -342,9 +380,14 @@ it("scopes summary, distribution and trend queries by target, interval and range
   fireEvent.click(screen.getByRole("button", { name: "90d" }));
   await screen.findByRole("slider", { name: "Session volume" });
   await screen.findByRole("slider", { name: "Average score over time" });
-  const range = jest.mocked(getSessionAnalytics).mock.calls.at(-1)![0];
-  expect(range.granularity).toBe("week");
-  expect(getSessionScoreSummary).toHaveBeenLastCalledWith({
+  const sessionQueries = jest
+    .mocked(getSessionAnalytics)
+    .mock.calls.map(([params]) => params);
+  const weekly = sessionQueries.filter((p) => p.granularity === "week");
+  expect(weekly).toHaveLength(1);
+  const [range] = weekly;
+  expect(sessionQueries).toContainEqual({ ...range, granularity: "hour" });
+  expect(getSessionScoreSummary).toHaveBeenCalledWith({
     date_from: range.started_after,
     date_to: range.started_before,
   });
@@ -364,8 +407,416 @@ it("isolates request errors and lets a panel retry", async () => {
   renderAnalytics();
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByRole("slider", { name: "Score distribution" });
-  expect(getTraceScoreSummary).toHaveBeenCalledTimes(2);
-  expect(getTraceAnalytics).toHaveBeenCalledTimes(3);
+  expect(getTraceScoreSummary).toHaveBeenCalledTimes(3);
+  expect(getTraceAnalytics).toHaveBeenCalledTimes(4);
+});
+
+it("compares score averages across adjacent equal-length windows", () => {
+  const filters = {
+    projectId: "project",
+    interval: "hour" as const,
+    from: "2026-03-08T07:45:00.000Z",
+    to: "2026-03-09T06:45:00.000Z",
+  };
+  expect(previousPeriod(filters)).toEqual({
+    ...filters,
+    from: "2026-03-07T08:45:00.000Z",
+    to: filters.from,
+  });
+});
+
+it("groups hourly activity in UTC and distinguishes uncovered hours from quiet ones", () => {
+  const from = "2026-03-02T00:20:00Z";
+  const to = "2026-03-02T03:00:00Z";
+  const rows = [
+    { bucket: "2026-03-02T00:00:00Z", count: 4 },
+    { bucket: to, count: 10 },
+    { bucket: "2026-03-09T00:00:00Z", count: 6 },
+  ];
+  expect(weekCells(from, to, rows).slice(0, 4)).toEqual([4, 0, 0, null]);
+  expect(weekCells(from, "2026-03-09T02:00:00Z", rows)[0]).toBe(10);
+  render(<WeekHeatmap from={from} to={to} unit="trace" rows={rows} />);
+  const grid = screen.getByRole("slider", {
+    name: "Activity by weekday and hour UTC",
+  });
+  expect(grid).toHaveAttribute("aria-valuetext", "Mon · 00:00 UTC · 4 traces");
+  fireEvent.keyDown(grid, { key: "ArrowRight" });
+  expect(grid).toHaveAttribute("aria-valuetext", "Mon · 01:00 UTC · 0 traces");
+  fireEvent.keyDown(grid, { key: "ArrowDown" });
+  expect(grid).toHaveAttribute(
+    "aria-valuetext",
+    "Tue · 01:00 UTC · Outside range",
+  );
+  fireEvent.keyDown(grid, { key: "Escape" });
+  expect(grid).toHaveAttribute("aria-valuenow", "0");
+});
+
+it("shares the selected window across the activity, latency and heatmap charts", async () => {
+  jest
+    .mocked(getTraceAnalytics)
+    .mockImplementation(async ({ metric, started_after }) =>
+      metric === "volume"
+        ? [
+            {
+              bucket: started_after,
+              trace_count: 100,
+              error_count: 4,
+              avg_latency_ms: 200,
+              p50_latency_ms: 150,
+              p90_latency_ms: 500,
+              p99_latency_ms: 900,
+            },
+          ]
+        : [],
+    );
+  renderAnalytics();
+  expect(
+    await screen.findByRole("slider", { name: "P99 minus P50 latency" }),
+  ).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Gap 750ms, P50 150ms · P99 900ms"),
+  );
+  expect(
+    screen.getByRole("slider", { name: "Activity by weekday and hour UTC" }),
+  ).toHaveAttribute("aria-valuetext", expect.stringContaining("100 traces"));
+  fireEvent.click(screen.getByRole("button", { name: "24h" }));
+  await screen.findByRole("slider", { name: "Trace volume" });
+  const hourly = jest
+    .mocked(getTraceAnalytics)
+    .mock.calls.map(([params]) => params)
+    .filter((p) => p.metric === "volume" && p.granularity === "hour");
+  // The 24h preset shares one hourly query across all three charts.
+  expect(hourly).toHaveLength(2);
+});
+
+it("normalizes token shares per interval, totals the ratio and preserves undefined ratios", async () => {
+  jest.mocked(getTraceAnalytics).mockImplementation(async ({ metric }) =>
+    metric === "tokens"
+      ? [
+          [12, 4],
+          [8, 0],
+          [0, 0],
+        ].map(([prompt, completion], i) => ({
+          bucket: day(3 - i),
+          total_tokens: prompt + completion,
+          prompt_tokens: prompt,
+          completion_tokens: completion,
+          total_cost: 0,
+        }))
+      : [],
+  );
+  renderAnalytics();
+  const mix = within(screen.getByRole("region", { name: "Token mix" }));
+  const chart = await mix.findByRole("slider");
+  expect(mix.getByText("5×")).toBeVisible();
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Prompt —, Completion —"),
+  );
+  fireEvent.keyDown(chart, { key: "ArrowLeft" });
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining(
+      "Prompt 100.0%, Completion 0.0%, Prompt / completion —",
+    ),
+  );
+  fireEvent.keyDown(chart, { key: "ArrowLeft" });
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining(
+      "Prompt 75.0%, Completion 25.0%, Prompt / completion 3×",
+    ),
+  );
+});
+
+it("aligns sparse trends by time and keeps exact zero scores", () => {
+  const scale = timeScale(day(5), day(1), "day");
+  expect(
+    alignTrends(scale, [
+      [
+        { ...trend, bucket: day(3), avg_score: 0 },
+        { ...trend, bucket: day(5) },
+      ],
+      [
+        { ...trend, bucket: day(4) },
+        { ...trend, bucket: day(3) },
+        { ...trend, bucket: null },
+        { ...trend, bucket: day(1) },
+      ],
+    ]),
+  ).toEqual([
+    { index: 0, values: [0.5, null] },
+    { index: 1, values: [null, 0.5] },
+    { index: 2, values: [0, 0.5] },
+  ]);
+});
+
+it("ranks spreads, skips failed metrics and allows up to four session trends together", async () => {
+  const summaries = ["a", "b", "c", "d", "e"].map((name, i) => ({
+    ...score,
+    metric_name: name,
+    success_count: i === 4 ? 1 : 5 - i,
+    max_score: i === 4 ? 0 : 0.5 + i / 10,
+  }));
+  jest.mocked(getSessionScoreSummary).mockResolvedValue([
+    ...summaries,
+    {
+      ...score,
+      metric_name: "missing",
+      success_count: 0,
+      avg_score: null,
+      min_score: null,
+      max_score: null,
+    },
+  ]);
+  jest
+    .mocked(getSessionScoreTrend)
+    .mockImplementation(async ({ metric_name }) => [
+      { ...trend, metric_name, avg_score: metric_name === "a" ? 0.25 : 0.8 },
+    ]);
+  renderAnalytics();
+  fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+  const panel = within(
+    await screen.findByRole("region", { name: "Score spread" }),
+  );
+  const chart = within(
+    screen.getByRole("region", { name: "Metric comparison" }),
+  );
+  const checkbox = (name: string) =>
+    panel.getByRole("checkbox", { name: "Compare " + name });
+  expect(panel.getAllByRole("checkbox")[0]).toBe(checkbox("d"));
+  expect(panel.queryByRole("checkbox", { name: "Compare missing" })).toBeNull();
+  expect(panel.getByText("1 score")).toBeVisible();
+  expect(await chart.findByRole("slider")).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("a 0.25, b 0.80"),
+  );
+  fireEvent.click(checkbox("c"));
+  fireEvent.click(checkbox("d"));
+  expect(checkbox("e")).toBeDisabled();
+  expect(await chart.findByRole("slider")).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("c 0.80, d 0.80"),
+  );
+  expect(getSessionScoreTrend).toHaveBeenCalledTimes(4);
+  expect(getTraceScoreTrend).not.toHaveBeenCalled();
+  fireEvent.click(checkbox("a"));
+  expect(checkbox("e")).toBeEnabled();
+  for (const name of ["b", "c", "d"]) fireEvent.click(checkbox(name));
+  expect(chart.getByText(/Select metrics in Score spread/)).toBeVisible();
+});
+
+it("shows volume and weighted error rate inside the activity graph without a summary bar", async () => {
+  const row = {
+    bucket: day(1),
+    trace_count: 90,
+    error_count: 1,
+    avg_latency_ms: null,
+    p50_latency_ms: null,
+    p90_latency_ms: null,
+    p99_latency_ms: null,
+  };
+  jest
+    .mocked(getTraceAnalytics)
+    .mockImplementation(async ({ metric }) =>
+      metric === "volume"
+        ? [{ ...row, bucket: day(2), trace_count: 10, error_count: 9 }, row]
+        : [],
+    );
+  renderAnalytics();
+  const chart = within(screen.getByRole("region", { name: "Activity" }));
+  expect(
+    await chart.findByRole("heading", { name: "Trace volume 100" }),
+  ).toBeVisible();
+  expect(screen.getByRole("region", { name: "Activity" })).toAppearBefore(
+    screen.getByRole("region", { name: "Activity heatmap" }),
+  );
+  fireEvent.click(chart.getByRole("button", { name: "Error rate" }));
+  expect(
+    chart.getByRole("heading", { name: "Trace error rate 10.0%" }),
+  ).toBeVisible();
+  jest.mocked(getTraceAnalytics).mockResolvedValue([]);
+  fireEvent.click(screen.getByRole("button", { name: "24h" }));
+  expect(
+    await chart.findByText("No measurements in this period"),
+  ).toBeVisible();
+  expect(
+    chart.getByRole("heading", { name: "Trace error rate —" }),
+  ).toBeVisible();
+});
+
+it("links evaluation success and last evaluated dates to numeric volume and average changes", async () => {
+  const other = {
+    ...score,
+    metric_name: "coherence",
+    success_count: 4,
+    failed_count: 1,
+    latest_score_at: day(2),
+  };
+  jest
+    .mocked(getTraceScoreSummary)
+    .mockResolvedValueOnce([other, score])
+    .mockResolvedValue([{ ...other, avg_score: 0.25 }]);
+  jest
+    .mocked(getTraceScoreTrend)
+    .mockImplementation(async ({ metric_name }) => [
+      { ...trend, count: metric_name === "coherence" ? 4 : 2, metric_name },
+    ]);
+  renderAnalytics();
+  const outcomes = within(
+    await screen.findByRole("region", { name: "Evaluation success" }),
+  );
+  const row = outcomes.getByRole("button", {
+    name: /Scoring volume for coherence, 80.0%/,
+  });
+  expect(row.querySelector("time")).toHaveAttribute(
+    "datetime",
+    other.latest_score_at,
+  );
+  expect(await screen.findByText("Avg +0.25 vs prior")).toBeVisible();
+  const volume = await screen.findByRole("slider", {
+    name: "Scoring volume over time",
+  });
+  expect(volume).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Scores 4, Average 0.50"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Trend" }));
+  await screen.findByRole("slider", { name: "Average score over time" });
+  // The two default comparison lines share the individual trend queries.
+  expect(getTraceScoreTrend).toHaveBeenCalledTimes(2);
+  fireEvent.click(
+    outcomes.getByRole("button", {
+      name: /Scoring volume for tool_correctness/,
+    }),
+  );
+  expect(
+    screen.getByRole("region", { name: "Selected metric tool_correctness" }),
+  ).toBeVisible();
+  expect(
+    await screen.findByRole("slider", { name: "Scoring volume over time" }),
+  ).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Scores 2, Average 0.50"),
+  );
+  expect(getTraceScoreTrend).toHaveBeenCalledTimes(2);
+});
+
+it("ranks all-time sessions independently of the date filter and inspects individual runs including failed ones", async () => {
+  jest
+    .mocked(getSessionScoreSummary)
+    .mockImplementation(async (params) => (params ? [] : [score]));
+  jest
+    .mocked(getSessionScoreComparison)
+    .mockImplementation(async ({ sort_order, offset = 0, limit = 6 }) => {
+      const items = Array.from({ length: 7 }, (_, index) => ({
+        session_id: "session-" + index,
+        score: index / 10,
+        evaluated_at: day(7),
+        eval_run_id: "run-" + index,
+      }));
+      if (sort_order === "desc") items.reverse();
+      return {
+        items: items.slice(offset, offset + limit),
+        total: items.length,
+        offset,
+        limit,
+      };
+    });
+  const event = {
+    metric_name: score.metric_name,
+    score: 0,
+    created_at: day(2),
+    status: "SUCCESS",
+    eval_run_id: "run-a",
+  };
+  jest
+    .mocked(getSessionScoreHistory)
+    .mockResolvedValue([
+      event,
+      { ...event, score: null, status: "FAILED", eval_run_id: "run-b" },
+      { ...event, score: 0.8, created_at: day(1), eval_run_id: "run-c" },
+    ]);
+  renderAnalytics();
+  fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+  const ranking = within(
+    await screen.findByRole("region", { name: "All-time session scores" }),
+  );
+  const history = () =>
+    ranking.findByRole("slider", { name: "Session score history" });
+  const chart = await history();
+  expect(screen.getByText("No scores created in this period")).toBeVisible();
+  expect(getSessionScoreComparison).toHaveBeenCalledWith({
+    metric_name: score.metric_name,
+    limit: 6,
+    offset: 0,
+    sort_order: "asc",
+  });
+  expect(getSessionScoreHistory).toHaveBeenCalledWith("session-0", {
+    metric_name: score.metric_name,
+    limit: 200,
+  });
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Score 0.80, SUCCESS · run-c"),
+  );
+  fireEvent.keyDown(chart, { key: "ArrowLeft" });
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Score —, FAILED · run-b"),
+  );
+  fireEvent.keyDown(chart, { key: "ArrowLeft" });
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Score 0.00"),
+  );
+  expect(ranking.getByText("(+0.80)")).toBeVisible();
+  fireEvent.click(ranking.getByRole("button", { name: "Change" }));
+  const change = ranking.getByRole("slider", { name: "Session score change" });
+  fireEvent.keyDown(change, { key: "End" });
+  expect(change).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Change +0.80, SUCCESS"),
+  );
+  fireEvent.keyDown(change, { key: "ArrowLeft" });
+  expect(change).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Change —, FAILED"),
+  );
+  expect(getSessionScoreHistory).toHaveBeenCalledTimes(1);
+  fireEvent.click(ranking.getByRole("button", { name: /^session-1/ }));
+  await history();
+  expect(getSessionScoreHistory).toHaveBeenLastCalledWith(
+    "session-1",
+    expect.objectContaining({ metric_name: score.metric_name }),
+  );
+  fireEvent.click(ranking.getByRole("button", { name: "Next sessions" }));
+  await history();
+  expect(getSessionScoreComparison).toHaveBeenLastCalledWith(
+    expect.objectContaining({ offset: 6 }),
+  );
+  expect(ranking.getByRole("button", { name: /^session-6/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(ranking.getByRole("button", { name: "Highest first" }));
+  await ranking.findByRole("button", { name: /^session-5/ });
+  expect(getSessionScoreComparison).toHaveBeenLastCalledWith(
+    expect.objectContaining({ sort_order: "desc", offset: 0 }),
+  );
+  fireEvent.click(ranking.getByRole("button", { name: "Find by session ID" }));
+  fireEvent.change(ranking.getByRole("textbox", { name: "Session ID" }), {
+    target: { value: " custom-id " },
+  });
+  fireEvent.click(ranking.getByRole("button", { name: "Show" }));
+  await history();
+  expect(getSessionScoreHistory).toHaveBeenLastCalledWith("custom-id", {
+    metric_name: score.metric_name,
+    limit: 200,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "24h" }));
+  expect(getSessionScoreComparison).toHaveBeenCalledTimes(3);
+  expect(ranking.getByText("custom-id")).toBeVisible();
 });
 
 it("aligns UTC buckets, excludes the end boundary and keeps ticks apart", () => {
