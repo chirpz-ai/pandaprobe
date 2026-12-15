@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useSelectedRow } from "./useSelectedRow";
 import { cn } from "@/lib/utils/cn";
 
 interface Range {
@@ -31,22 +31,11 @@ export function RangeChart({
   const [low, high] = domain;
   const position = (n: number) => ((n - low) / (high - low)) * 100 + "%";
   const ticks = [0, 0.25, 0.5, 0.75, 1];
-  const viewport = useRef<HTMLDivElement>(null);
-  const header = useRef<HTMLDivElement>(null);
-  const activeRow = useRef<HTMLButtonElement>(null);
   const selectedIndex = rows.findIndex((row) => row.name === selected);
-
-  // Clearing a filter can move the selected row. Scroll only the list.
-  useLayoutEffect(() => {
-    const list = viewport.current;
-    const row = activeRow.current;
-    if (!list || !row || !header.current) return;
-    const top = row.offsetTop - header.current.offsetHeight;
-    const bottom = row.offsetTop + row.offsetHeight;
-    if (top < list.scrollTop) list.scrollTop = top;
-    else if (bottom > list.scrollTop + list.clientHeight)
-      list.scrollTop = bottom - list.clientHeight;
-  }, [selected, selectedIndex]);
+  const { viewport, header, activeRow } = useSelectedRow(
+    selected,
+    selectedIndex,
+  );
 
   return (
     <div
