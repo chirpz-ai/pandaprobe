@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { formatNumber } from "@/lib/utils/format";
 import { type ChartScale, tickIndices, valueScale } from "./scales";
 
@@ -50,36 +50,21 @@ export function Legend({ series }: { series: Series[] }) {
   );
 }
 
-// One slot per interval or category. Columns stack additive series, while
-// independent lines break at missing observations and nullable measurements.
-export function SeriesChart({
-  title,
-  scale,
-  data,
-  series,
-  variant,
-  format = formatNumber,
-  tickFormat = tickNumber,
-  integer = false,
-  domain = [0, 0],
-  height: preferredHeight = 190,
-}: SeriesChartProps) {
-  const container = useRef<HTMLDivElement>(null);
-  const [{ width, height }, setSize] = useState({
-    width: 500,
-    height: preferredHeight,
-  });
-  const [cursor, setCursor] = useState<number | null>(null);
-  useEffect(() => {
-    const node = container.current!;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      setSize({ width, height });
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
+// Build the static chart once per data or size change. Hovering only needs
+// a lookup, a highlight and a tooltip for the interval under the cursor.
+function buildPlot(
+  {
+    scale,
+    data,
+    series,
+    variant,
+    tickFormat = tickNumber,
+    integer = false,
+    domain = [0, 0],
+  }: SeriesChartProps,
+  width: number,
+  height: number,
+) {
   const columns = variant === "columns";
   let [low, high] = domain;
   const points = new Map<number, ChartPoint>();
@@ -104,6 +89,177 @@ export function SeriesChart({
   const y = (n: number) =>
     bottom - ((n - axis.min) / (axis.max - axis.min)) * (bottom - 10);
   const barWidth = scale.boundaries ? slot * 0.92 : Math.min(slot * 0.74, 48);
+
+  const axes = (
+    <>
+      {axis.ticks.map((v) => (
+        <g key={v}>
+          <text
+            x={left - 10}
+            y={y(v)}
+            textAnchor="end"
+            dy=".35em"
+            fill="currentColor"
+          >
+            {tickFormat(v)}
+          </text>
+          <line
+            x1={left}
+            x2={left + plot}
+            y1={y(v)}
+            y2={y(v)}
+            strokeDasharray={v === 0 ? undefined : "3 4"}
+            className={v === 0 ? "stroke-border-hi" : "stroke-border"}
+          />
+        </g>
+      ))}
+      {tickIndices(scale, plot).map((pos) => {
+        const label = scale.tick(pos);
+        const half = label.length * 3.5;
+        const center = x(pos) - (scale.boundaries ? slot / 2 : 0);
+        return (
+          <text
+            key={pos}
+            x={Math.max(half, Math.min(width - half, center))}
+            y={height - 5}
+            fill="currentColor"
+            textAnchor="middle"
+          >
+            {label}
+          </text>
+        );
+      })}
+    </>
+  );
+  function column(p: ChartPoint) {
+    let total = 0;
+    return p.values.map((value, i) => {
+      if (!value) return null;
+      const base = y(total);
+      total += value;
+      return (
+        <rect
+          key={p.index + "-" + i}
+          x={x(p.index) - barWidth / 2}
+          width={barWidth}
+          y={y(total)}
+          height={base - y(total)}
+          rx={Math.min(2, barWidth / 5)}
+          className={series[i].color}
+          fill="currentColor"
+        />
+      );
+    });
+  }
+
+  function bars() {
+    if (slot >= 3) return data.map(column);
+    // Batch thin bars by color. Each segment keeps its exact interval
+    // and stack boundaries, even if multiple bars share a pixel.
+    const paths = series.map(() => "");
+    for (const p of data) {
+      let total = 0;
+      for (const [i, value] of p.values.entries()) {
+        if (!value) continue;
+        paths[i] += "M" + x(p.index) + " " + y(total) + "V" + y(total + value);
+        total += value;
+      }
+    }
+    return paths.map((path, i) => (
+      <path
+        key={series[i].name}
+        className={series[i].color}
+        d={path}
+        stroke="currentColor"
+        strokeWidth={barWidth}
+        fill="none"
+      />
+    ));
+  }
+  const marks = columns
+    ? bars()
+    : series.map((s, i) => {
+        let path = "";
+        const dots = data.map((p) => {
+          const value = p.values[i];
+          if (value == null) return null;
+          const previous = points.get(p.index - 1)?.values[i];
+          path += (previous == null ? "M" : "L") + x(p.index) + " " + y(value);
+          if (
+            slot < 12 &&
+            (previous != null || points.get(p.index + 1)?.values[i] != null)
+          )
+            return null;
+          return (
+            <circle
+              key={p.index}
+              cx={x(p.index)}
+              cy={y(value)}
+              r={3.2}
+              className="stroke-surface"
+              strokeWidth={1.2}
+              fill="currentColor"
+            />
+          );
+        });
+        return (
+          <g key={s.name} className={s.color}>
+            <path
+              d={path}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinejoin="round"
+            />
+            {dots}
+          </g>
+        );
+      });
+  return {
+    points,
+    left,
+    plot,
+    slot,
+    bottom,
+    x,
+    y,
+    axes,
+    marks: <g>{marks}</g>,
+    column,
+  };
+}
+
+// One slot per interval or category. Columns stack additive series, while
+// independent lines break at missing observations and nullable measurements.
+export function SeriesChart(props: SeriesChartProps) {
+  const {
+    title,
+    data,
+    scale,
+    series,
+    variant,
+    format = formatNumber,
+    height: preferredHeight = 190,
+  } = props;
+  const container = useRef<HTMLDivElement>(null);
+  const [{ width, height }, setSize] = useState({
+    width: 500,
+    height: preferredHeight,
+  });
+  const [cursor, setCursor] = useState<number | null>(null);
+  useEffect(() => {
+    const node = container.current!;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setSize({ width, height });
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const columns = variant === "columns";
+  const { points, left, plot, slot, bottom, x, y, axes, marks, column } =
+    useMemo(() => buildPlot(props, width, height), [props, width, height]);
   const active = cursor == null ? null : Math.min(scale.size - 1, cursor);
   const index = active ?? data.at(-1)?.index ?? 0;
   const point = points.get(index);
@@ -168,43 +324,7 @@ export function SeriesChart({
         height="100%"
         className="block overflow-visible text-caption text-text-muted"
       >
-        {axis.ticks.map((v) => (
-          <g key={v}>
-            <text
-              x={left - 10}
-              y={y(v)}
-              textAnchor="end"
-              dy=".35em"
-              fill="currentColor"
-            >
-              {tickFormat(v)}
-            </text>
-            <line
-              x1={left}
-              x2={left + plot}
-              y1={y(v)}
-              y2={y(v)}
-              strokeDasharray={v === 0 ? undefined : "3 4"}
-              className={v === 0 ? "stroke-border-hi" : "stroke-border"}
-            />
-          </g>
-        ))}
-        {tickIndices(scale, plot).map((pos) => {
-          const label = scale.tick(pos);
-          const half = label.length * 3.5;
-          const center = x(pos) - (scale.boundaries ? slot / 2 : 0);
-          return (
-            <text
-              key={pos}
-              x={Math.max(half, Math.min(width - half, center))}
-              y={height - 5}
-              fill="currentColor"
-              textAnchor="middle"
-            >
-              {label}
-            </text>
-          );
-        })}
+        {axes}
         {active != null && (
           <line
             x1={x(active)}
@@ -215,70 +335,24 @@ export function SeriesChart({
             strokeDasharray="3 3"
           />
         )}
-        {columns
-          ? data.map((p) => {
-              let total = 0;
-              return p.values.map((value, i) => {
-                if (!value) return null;
-                const base = y(total);
-                total += value;
-                return (
-                  <rect
-                    key={p.index + "-" + i}
-                    x={x(p.index) - barWidth / 2}
-                    width={barWidth}
-                    y={y(total)}
-                    height={base - y(total)}
-                    rx={Math.min(2, barWidth / 5)}
-                    className={series[i].color}
-                    fill="currentColor"
-                    fillOpacity={
-                      active == null || active === p.index ? 1 : 0.75
-                    }
-                  />
-                );
-              });
-            })
-          : series.map((s, i) => {
-              let path = "";
-              const dots = data.map((p) => {
-                const value = p.values[i];
-                if (value == null) return null;
-                const previous = points.get(p.index - 1)?.values[i];
-                path +=
-                  (previous == null ? "M" : "L") + x(p.index) + " " + y(value);
-                if (
-                  slot < 12 &&
-                  active !== p.index &&
-                  (previous != null ||
-                    points.get(p.index + 1)?.values[i] != null)
-                )
-                  return null;
-                return (
+        <g opacity={columns && active != null ? 0.75 : 1}>{marks}</g>
+        {active != null &&
+          point &&
+          (columns
+            ? column(point)
+            : point.values.map((value, i) =>
+                value == null ? null : (
                   <circle
-                    key={p.index}
-                    cx={x(p.index)}
+                    key={series[i].name}
+                    cx={x(active)}
                     cy={y(value)}
-                    r={active === p.index ? 4.5 : 3.2}
-                    className="stroke-surface"
+                    r={4.5}
+                    className={`stroke-surface ${series[i].color}`}
                     strokeWidth={1.2}
                     fill="currentColor"
                   />
-                );
-              });
-              return (
-                <g key={s.name} className={s.color}>
-                  <path
-                    d={path}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinejoin="round"
-                  />
-                  {dots}
-                </g>
-              );
-            })}
+                ),
+              ))}
       </svg>
       {active != null && (
         <div
