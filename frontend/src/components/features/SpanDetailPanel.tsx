@@ -2,13 +2,7 @@
 
 import { useId, useState, type ReactNode } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
-import {
-  ChevronRight,
-  ChevronDown,
-  AlertTriangle,
-  Copy,
-  Check,
-} from "lucide-react";
+import { ChevronRight, ChevronDown, AlertTriangle } from "lucide-react";
 import type { SpanResponse, TraceResponse } from "@/lib/api/types";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Badge } from "@/components/ui/Badge";
@@ -21,7 +15,7 @@ import {
   formatTokens,
 } from "@/lib/utils/format";
 import { spanDuration, timestamp } from "@/lib/utils/trace-timeline";
-import { cn } from "@/lib/utils/cn";
+import { CopyValue } from "@/components/common/CopyValue";
 
 interface SpanDetailPanelProps {
   trace: TraceResponse;
@@ -269,44 +263,6 @@ function DetailSection({
         {open && children}
       </div>
     </div>
-  );
-}
-
-function CopyValue({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
-  }
-  return (
-    <button
-      type="button"
-      onClick={copy}
-      onBlur={() => {
-        setCopied(false);
-        setFailed(false);
-      }}
-      aria-label={copied ? `${label}: copied` : label}
-      title={
-        failed
-          ? "Copy failed. Select the text to copy it."
-          : copied
-            ? "Copied"
-            : label
-      }
-      className={cn(
-        "flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-text-muted hover:bg-surface-hi/60 hover:text-text transition-colors focus-visible:outline focus-visible:outline-primary",
-        copied && "text-success",
-      )}
-    >
-      {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-    </button>
   );
 }
 
