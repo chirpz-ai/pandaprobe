@@ -702,6 +702,40 @@ class TraceRepository:
 
     # -- Analytics --------------------------------------------------------
 
+    async def get_activity_heatmap(
+        self,
+        project_id: UUID,
+        started_after: datetime,
+        started_before: datetime,
+        *,
+        by_session: bool,
+    ) -> list[Row[Any]]:
+        """Count starts by UTC hour of week without computing hourly latency percentiles."""
+        t = TraceModel.__table__
+        window = (
+            t.c.project_id == project_id,
+            t.c.started_at >= started_after,
+            t.c.started_at < started_before,
+        )
+        if by_session:
+            # Match session analytics: filter before taking each session's first trace.
+            starts = (
+                select(func.min(t.c.started_at).label("started_at"))
+                .where(*window, t.c.session_id.isnot(None))
+                .group_by(t.c.session_id)
+            )
+        else:
+            starts = select(t.c.started_at).where(*window)
+
+        utc = func.timezone("UTC", starts.subquery().c.started_at)
+        slot = (func.extract("isodow", utc) - 1) * 24 + func.extract("hour", utc)
+        stmt = (
+            select(cast(slot, Integer).label("hour_of_week"), func.count().label("count"))
+            .group_by("hour_of_week")
+            .order_by("hour_of_week")
+        )
+        return list((await self._session.execute(stmt)).all())
+
     async def get_trace_analytics(
         self,
         project_id: UUID,
