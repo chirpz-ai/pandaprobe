@@ -18,8 +18,13 @@ import {
   SessionActivity,
   TraceActivity,
 } from "@/components/features/analytics/Activity";
+import {
+  TraceInsights,
+  SessionInsights,
+} from "@/components/features/analytics/ActivityInsights";
 import { TopModels } from "@/components/features/analytics/TopModels";
 import { ScoreSummary } from "@/components/features/analytics/ScoreSummary";
+import { SessionComparison } from "@/components/features/analytics/SessionComparison";
 import { type Scope, Switcher } from "@/components/features/analytics/controls";
 
 const presets = ["24h", "7d", "30d", "90d"] as const;
@@ -59,7 +64,8 @@ export default function AnalyticsPage() {
   };
 
   return (
-    <div className="grid grid-cols-1 gap-3 animate-fade-in font-mono xl:h-full xl:max-h-[700px] xl:grid-rows-[auto_minmax(250px,10fr)_minmax(260px,11fr)]">
+    // Keep absolutely positioned screen-reader labels inside the scrolling content.
+    <div className="relative grid grid-cols-1 gap-3 animate-fade-in font-mono">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg text-primary">Analytics</h1>
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -138,7 +144,18 @@ export default function AnalyticsPage() {
             scope={scope}
             filters={filters}
           />
+          {scope === "Traces" ? (
+            <TraceInsights filters={filters} />
+          ) : (
+            <SessionInsights filters={filters} />
+          )}
         </>
+      )}
+      {scope === "Sessions" && (
+        <SessionComparison
+          key={filters.projectId}
+          projectId={filters.projectId}
+        />
       )}
     </div>
   );
