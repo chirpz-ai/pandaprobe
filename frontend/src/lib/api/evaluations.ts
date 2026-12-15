@@ -363,7 +363,7 @@ export async function getSessionScoreHistory(
   params?: { metric_name?: string; limit?: number },
 ): Promise<SessionScoreHistoryItem[]> {
   const res = await client.get<SessionScoreHistoryItem[]>(
-    `/evaluations/analytics/session-scores/history/${sessionId}`,
+    `/evaluations/analytics/session-scores/history/${encodeURIComponent(sessionId)}`,
     { params },
   );
   return res.data;
