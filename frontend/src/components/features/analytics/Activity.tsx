@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import type { UseQueryResult } from "@tanstack/react-query";
 import {
   ChartColumn,
   CircleAlert,
   Clock3,
   Layers,
   MessagesSquare,
+  Percent,
   Timer,
   Waypoints,
   type LucideIcon,
@@ -19,9 +20,15 @@ import {
   type Series,
 } from "@/components/charts/SeriesChart";
 import { timeScale } from "@/components/charts/scales";
-import { getTraceAnalytics } from "@/lib/api/traces";
-import { getSessionAnalytics } from "@/lib/api/sessions";
-import { queryKeys } from "@/lib/query/keys";
+import {
+  duration,
+  useTraffic,
+  useTokenUsage,
+  useSessions,
+  traceTotals,
+  totalTokens,
+  sessionTotals,
+} from "./activityData";
 import { formatNumber, formatPercent } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 import { type AnalyticsFilters, ChartState } from "./controls";
@@ -39,6 +46,7 @@ type Column = {
   line?: boolean;
   format?: (value: number) => string;
   tickFormat?: (value: number) => string;
+  domain?: [number, number];
 };
 
 function ActivityButtons({
@@ -54,7 +62,7 @@ function ActivityButtons({
     <div
       role="group"
       aria-label="Activity metric"
-      className="flex flex-wrap gap-1.5"
+      className="flex flex-wrap justify-end gap-1.5"
     >
       {columns.map(({ label, icon: Icon }, i) => (
         <Button
@@ -105,10 +113,15 @@ function Activity({
   return (
     <section
       aria-label="Activity"
-      className="flex min-w-0 flex-col gap-3 border-engraved bg-surface px-4 py-3"
+      className="flex min-h-72 min-w-0 flex-col gap-3 border-engraved bg-surface px-4 py-3"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-h-[30px] grow basis-48 flex-col justify-center gap-1">
+      <div className="flex flex-col gap-4">
+        <ActivityButtons
+          columns={columns}
+          selected={selected}
+          onChange={setSelected}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <h2 className="flex flex-wrap items-baseline gap-x-2 text-sm text-text">
             {metric.summaryLabel ?? metric.title}
             <span className="text-primary tabular-nums">
@@ -130,11 +143,6 @@ function Activity({
             )
           )}
         </div>
-        <ActivityButtons
-          columns={columns}
-          selected={selected}
-          onChange={setSelected}
-        />
       </div>
       <ChartState query={metric.query} empty={empty}>
         <SeriesChart
@@ -147,6 +155,7 @@ function Activity({
           integer={!metric.line}
           format={metric.format}
           tickFormat={metric.tickFormat}
+          domain={metric.domain}
         />
       </ChartState>
     </section>
@@ -157,42 +166,12 @@ const blue = "text-brand-blue";
 const green = "text-brand-green";
 const yellow = "text-brand-yellow";
 const red = "text-brand-red";
-const duration = (ms: number) =>
-  ms < 1000 ? formatNumber(ms) + "ms" : formatNumber(ms / 1000) + "s";
-const decimal = (n: number) => n.toFixed(2);
-
-function peak(values: (number | null)[]) {
-  const max = values.reduce<number | null>(
-    (peak, v) => (v == null || (peak != null && peak > v) ? peak : v),
-    null,
-  );
-  return max == null ? "—" : duration(max);
-}
-
 export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
-  const { projectId, from, to, interval } = filters;
-  const range = {
-    started_after: from,
-    started_before: to,
-    granularity: interval,
-  };
-  // Each metric family shares one payload. Fetch each once for the entire strip.
-  const traces = useQuery({
-    queryKey: queryKeys.analytics.traces(projectId, {
-      ...range,
-      metric: "volume",
-    }),
-    queryFn: () => getTraceAnalytics({ ...range, metric: "volume" }),
-  });
-  const usage = useQuery({
-    queryKey: queryKeys.analytics.traces(projectId, {
-      ...range,
-      metric: "tokens",
-    }),
-    queryFn: () => getTraceAnalytics({ ...range, metric: "tokens" }),
-  });
+  const traces = useTraffic(filters);
+  const usage = useTokenUsage(filters);
   const traffic = traces.data ?? [];
   const spans = usage.data ?? [];
+  const { count, errors, rate, latency } = traceTotals(traffic);
   return (
     <Activity
       filters={filters}
@@ -202,9 +181,7 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           icon: ChartColumn,
           title: "Trace volume",
           query: traces,
-          value: formatNumber(
-            traffic.reduce((sum, b) => sum + b.trace_count, 0),
-          ),
+          value: formatNumber(count),
           series: [{ name: "Traces", color: blue }],
           rows: traffic.map((b) => ({
             bucket: b.bucket,
@@ -219,9 +196,7 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           icon: CircleAlert,
           title: "Trace errors",
           query: traces,
-          value: formatNumber(
-            traffic.reduce((sum, b) => sum + b.error_count, 0),
-          ),
+          value: formatNumber(errors),
           series: [{ name: "Errors", color: red }],
           rows: traffic.map((b) => ({
             bucket: b.bucket,
@@ -232,12 +207,33 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           })),
         },
         {
+          label: "Error rate",
+          icon: Percent,
+          title: "Trace error rate",
+          query: traces,
+          value: formatPercent(rate),
+          line: true,
+          format: formatPercent,
+          tickFormat: (n) => formatNumber(n * 100) + "%",
+          domain: [0, rate ? 0.01 : 1],
+          series: [{ name: "Error rate", color: red }],
+          rows: traffic.map((b) => ({
+            bucket: b.bucket,
+            values: [b.trace_count ? b.error_count / b.trace_count : null],
+            detail:
+              formatNumber(b.error_count) +
+              " of " +
+              formatNumber(b.trace_count) +
+              " traces",
+          })),
+        },
+        {
           label: "Latency",
           icon: Timer,
           title: "Trace latency",
           summaryLabel: "Peak P99 latency",
           query: traces,
-          value: peak(traffic.map((b) => b.p99_latency_ms)),
+          value: latency == null ? "—" : duration(latency),
           line: true,
           format: duration,
           tickFormat: duration,
@@ -263,9 +259,7 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           title: "Token usage",
           summaryLabel: "Total tokens",
           query: usage,
-          value: formatNumber(
-            spans.reduce((sum, b) => sum + b.total_tokens, 0),
-          ),
+          value: formatNumber(totalTokens(spans)),
           series: [
             { name: "Prompt", color: blue },
             { name: "Completion", color: yellow },
@@ -282,24 +276,9 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
 }
 
 export function SessionActivity({ filters }: { filters: AnalyticsFilters }) {
-  const { projectId, from, to, interval } = filters;
-  const range = {
-    started_after: from,
-    started_before: to,
-    granularity: interval,
-  };
-  const query = useQuery({
-    queryKey: queryKeys.analytics.sessions(projectId, range),
-    queryFn: () => getSessionAnalytics(range),
-  });
+  const query = useSessions(filters);
   const rows = query.data ?? [];
-  const count = rows.reduce((sum, b) => sum + b.session_count, 0);
-  const measured = rows.filter((b) => b.avg_traces_per_session != null);
-  const measuredCount = measured.reduce((sum, b) => sum + b.session_count, 0);
-  const traces = measured.reduce(
-    (sum, b) => sum + b.avg_traces_per_session! * b.session_count,
-    0,
-  );
+  const { count, average, peakDuration } = sessionTotals(rows);
   return (
     <Activity
       filters={filters}
@@ -321,9 +300,9 @@ export function SessionActivity({ filters }: { filters: AnalyticsFilters }) {
           icon: Waypoints,
           title: "Average traces per session",
           query,
-          value: measuredCount ? decimal(traces / measuredCount) : "—",
+          value: average == null ? "—" : average.toFixed(2),
           line: true,
-          format: decimal,
+          format: (n) => n.toFixed(2),
           series: [{ name: "Traces", color: green }],
           rows: rows.map((b) => ({
             bucket: b.bucket,
@@ -336,7 +315,7 @@ export function SessionActivity({ filters }: { filters: AnalyticsFilters }) {
           title: "Average session duration",
           summaryLabel: "Peak average session duration",
           query,
-          value: peak(rows.map((b) => b.avg_session_duration_ms)),
+          value: peakDuration == null ? "—" : duration(peakDuration),
           line: true,
           format: duration,
           tickFormat: duration,
