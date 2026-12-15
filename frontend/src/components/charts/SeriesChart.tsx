@@ -40,8 +40,10 @@ export function Legend({ series }: { series: Series[] }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-dim">
       {series.map((s) => (
         <span key={s.name} className="inline-flex items-center gap-1.5">
-          <span className={`size-2 rounded-control bg-current ${s.color}`} />
-          {s.name}
+          <span
+            className={`size-2 shrink-0 rounded-control bg-current ${s.color}`}
+          />
+          <span className="wrap-anywhere">{s.name}</span>
         </span>
       ))}
     </div>
@@ -286,23 +288,27 @@ export function SeriesChart({
             width < 380
               ? { left: 0, top: "auto", bottom: "100%" }
               : x(active) > width / 2
-                ? { right: width - x(active) + 10 }
-                : { left: x(active) + 10 }
+                ? { right: width - x(active) + 10, maxWidth: x(active) - 10 }
+                : { left: x(active) + 10, maxWidth: width - x(active) - 10 }
           }
         >
           <div className="text-text-dim">{scale.label(active)}</div>
           {point ? (
             readings.map((r) => (
               <div key={r.name} className="flex items-center gap-2 text-text">
-                <span className={`size-2 bg-current ${r.color}`} />
-                {r.name}
-                <span className="ml-auto pl-2 text-primary">{r.value}</span>
+                <span className={`size-2 shrink-0 bg-current ${r.color}`} />
+                <span className="wrap-anywhere">{r.name}</span>
+                <span className="ml-auto shrink-0 pl-2 text-primary">
+                  {r.value}
+                </span>
               </div>
             ))
           ) : (
             <div className="text-text-muted">No observations</div>
           )}
-          {point?.detail && <div className="text-text-dim">{point.detail}</div>}
+          {point?.detail && (
+            <div className="wrap-anywhere text-text-dim">{point.detail}</div>
+          )}
         </div>
       )}
     </div>
