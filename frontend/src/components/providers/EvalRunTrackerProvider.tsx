@@ -224,9 +224,12 @@ function showCompletionToast(
   if (run.status === EvaluationStatus.COMPLETED) {
     const parts: string[] = [];
     if (runLabel) parts.push(runLabel);
-    const scoreWord = run.evaluated_count === 1 ? "score" : "scores";
-    parts.push(`${run.evaluated_count} ${scoreWord} added`);
-    if (run.failed_count > 0) parts.push(`${run.failed_count} failed`);
+    const targetWord = run.evaluated_count === 1 ? "target" : "targets";
+    parts.push(`${run.evaluated_count} ${targetWord} processed`);
+    if (run.failed_count > 0) {
+      const failureWord = run.failed_count === 1 ? "failure" : "failures";
+      parts.push(`${run.failed_count} metric ${failureWord}`);
+    }
     toast({
       title: "Evaluation complete",
       description: parts.join(" · "),
@@ -300,7 +303,8 @@ function formatProgress(run: EvalRunResponse | undefined): string | null {
   if (!run) return null;
   const total = run.total_targets ?? 0;
   if (total <= 0) return null;
-  const done = (run.evaluated_count ?? 0) + (run.failed_count ?? 0);
+  // Failed metrics belong to targets already counted in evaluated_count.
+  const done = run.evaluated_count ?? 0;
   return `${done}/${total}`;
 }
 
@@ -326,7 +330,8 @@ function PendingTooltipContent({
               {item.data && item.data.failed_count > 0 && (
                 <span className="text-error">
                   {" "}
-                  · {item.data.failed_count} failed
+                  · {item.data.failed_count} metric{" "}
+                  {item.data.failed_count === 1 ? "failure" : "failures"}
                 </span>
               )}
             </div>

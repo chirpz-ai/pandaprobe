@@ -81,7 +81,8 @@ export function EvalRunTable({ runs, onSelect }: EvalRunTableProps) {
                 {run.evaluated_count}/{run.total_targets}
                 {run.failed_count > 0 && (
                   <span className="text-error ml-1">
-                    ({run.failed_count} failed)
+                    ({run.failed_count} metric{" "}
+                    {run.failed_count === 1 ? "failure" : "failures"})
                   </span>
                 )}
               </td>
