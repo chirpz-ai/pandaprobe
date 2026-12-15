@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { TraceMetadataSidebar } from "@/components/features/TraceMetadataSidebar";
+import { MetadataSidebar } from "@/components/features/MetadataSidebar";
 import { formatDateTime } from "@/lib/utils/format";
 import { makeTrace } from "../fixtures/trace";
 
@@ -15,7 +15,7 @@ it("opens trace metadata, copies the ID, and restores focus after keyboard dismi
     tags: ["support", "regression"],
   });
   render(
-    <TraceMetadataSidebar trace={trace} copiedId={false} onCopyId={onCopyId} />,
+    <MetadataSidebar detail={trace} copiedId={false} onCopyId={onCopyId} />,
   );
   const trigger = screen.getByRole("button", { name: "Metadata" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

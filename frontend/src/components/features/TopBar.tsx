@@ -17,6 +17,8 @@ interface Crumb {
 
 function getBreadcrumbs(pathname: string): Crumb[] {
   const segments = pathname.split("/").filter(Boolean);
+  // Session IDs can be arbitrary strings, so the UUID check below may miss them.
+  if (segments.at(-2) === "sessions") segments.pop();
 
   let projectRoot: string | null = null;
   for (let i = 0; i + 3 < segments.length; i++) {
