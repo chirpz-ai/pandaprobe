@@ -21,7 +21,7 @@ import redis.asyncio as aioredis
 from app.api.context import ApiContext
 from app.api.dependencies import require_project
 from app.api.rate_limit import limiter
-from app.api.v1.schemas import PaginatedResponse
+from app.api.v1.schemas import ActivityHeatmapCell, PaginatedResponse
 from app.core.traces.entities import Span, Trace, TraceDetail
 from app.infrastructure.db.engine import get_db_session
 from app.infrastructure.redis.client import get_redis
@@ -393,6 +393,20 @@ async def list_traces(
     )
     items = [_row_to_list_item(r) for r in rows]
     return PaginatedResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/analytics/heatmap", response_model=list[ActivityHeatmapCell])
+async def get_trace_heatmap(
+    ctx: ApiContext = Depends(require_project),
+    session: AsyncSession = Depends(get_db_session),
+    started_after: datetime = Query(...),
+    started_before: datetime = Query(...),
+) -> list[ActivityHeatmapCell]:
+    """Count trace starts by UTC hour of week, omitting empty hours."""
+    rows = await TraceService(session).get_activity_heatmap(
+        ctx.project.id, started_after, started_before, by_session=False
+    )
+    return [ActivityHeatmapCell(hour_of_week=slot, count=count) for slot, count in rows]
 
 
 @router.get("/analytics", response_model=list[AnalyticsBucket] | list[TokenCostBucket] | list[TopModel])
