@@ -10,6 +10,9 @@ test("scrolling through Analytics ends at the last charts without moving the pag
     route.fulfill({ json: [{ id: "project", org_id: "org", name: "Demo" }] }),
   );
   await page.route("**/me/invitations", (route) => route.fulfill({ json: [] }));
+  await page.route("**/traces/analytics/heatmap?*", (route) =>
+    route.fulfill({ json: [{ hour_of_week: 12, count: 12 }] }),
+  );
   await page.route("**/evaluations/analytics/**", (route) => {
     const score = {
       metric_name: "coherence",
@@ -48,6 +51,9 @@ test("scrolling through Analytics ends at the last charts without moving the pag
   await expect(
     page.getByRole("region", { name: "Selected metric coherence" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("slider", { name: "Activity by weekday and hour UTC" }),
+  ).toHaveAttribute("aria-valuetext", "Mon · 12:00 UTC · 12 traces");
 
   // Check both the two-column layout and the stacked charts.
   for (const width of [1440, 900]) {
