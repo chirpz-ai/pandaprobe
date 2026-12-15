@@ -620,7 +620,7 @@ export interface SessionScoreResponse {
   project_id: string;
   name: string;
   data_type: string;
-  value: string;
+  value: string | null;
   source: string;
   status: string;
   eval_run_id: string | null;
