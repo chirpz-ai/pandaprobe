@@ -67,7 +67,13 @@ const families = [
   },
 ];
 
-function normalize(text: string) {
+const other = { label: "Other", icon: Layers, color: "text-text-muted" };
+
+export function metricFamily(name: string) {
+  return families.find((family) => family.names.includes(name)) ?? other;
+}
+
+export function normalizeMetricSearch(text: string) {
   return text
     .toLowerCase()
     .replace(/[_\s-]+/g, " ")
@@ -75,7 +81,7 @@ function normalize(text: string) {
 }
 
 export function groupMetrics(metrics: MetricSummary[], search: string) {
-  const query = normalize(search);
+  const query = normalizeMetricSearch(search);
   const remaining = new Map(metrics.map((metric) => [metric.name, metric]));
   const groups = families.map(({ names, ...family }) => {
     const items: MetricSummary[] = [];
@@ -89,18 +95,16 @@ export function groupMetrics(metrics: MetricSummary[], search: string) {
     return { ...family, items };
   });
   groups.push({
-    label: "Other",
-    icon: Layers,
-    color: "text-text-muted",
+    ...other,
     items: [...remaining.values()],
   });
 
   for (const group of groups) {
-    if (!query || normalize(group.label).includes(query)) continue;
+    if (!query || normalizeMetricSearch(group.label).includes(query)) continue;
     group.items = group.items.filter(
       (metric) =>
-        normalize(metric.name).includes(query) ||
-        normalize(metric.description ?? "").includes(query),
+        normalizeMetricSearch(metric.name).includes(query) ||
+        normalizeMetricSearch(metric.description ?? "").includes(query),
     );
   }
   return groups.filter((group) => group.items.length > 0);
