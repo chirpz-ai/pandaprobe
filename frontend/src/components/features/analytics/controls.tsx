@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { format } from "date-fns";
 import { type UseQueryResult } from "@tanstack/react-query";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/utils/cn";
@@ -13,6 +14,20 @@ export interface AnalyticsFilters {
 }
 
 export type Scope = "Traces" | "Sessions";
+
+export function EvaluationTime({ value }: { value: string | null }) {
+  if (!value) return <>—</>;
+  const date = new Date(value);
+  return (
+    <time
+      dateTime={value}
+      title={date.toLocaleString()}
+      className="whitespace-nowrap"
+    >
+      {format(date, "MMM d, yyyy HH:mm")}
+    </time>
+  );
+}
 
 export function Switcher<T extends string>({
   label,
@@ -49,12 +64,26 @@ export function Switcher<T extends string>({
   );
 }
 
+export type QueryState = Pick<
+  UseQueryResult,
+  "isPending" | "error" | "refetch"
+>;
+
+// A chart using several payloads needs them all before it can compare values.
+export function comparisonState(queries: QueryState[]) {
+  return (
+    queries.find((q) => q.error) ??
+    queries.find((q) => q.isPending) ??
+    queries[0]
+  );
+}
+
 export function ChartState({
   query,
   empty,
   children,
 }: {
-  query: Pick<UseQueryResult, "isPending" | "error" | "refetch">;
+  query: QueryState;
   empty?: string;
   children: ReactNode;
 }) {
