@@ -2,12 +2,13 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AnalyticsPage from "@/app/org/[orgId]/project/[projectId]/analytics/page";
 import { tickIndices, timeScale, valueScale } from "@/components/charts/scales";
+import { SeriesChart } from "@/components/charts/SeriesChart";
 import { WeekHeatmap, weekCells } from "@/components/charts/WeekHeatmap";
 import { histogram } from "@/components/features/analytics/ScoreCharts";
 import { alignTrends } from "@/components/features/analytics/ScoreComparison";
 import { previousPeriod } from "@/components/features/analytics/activityData";
-import { getTraceAnalytics } from "@/lib/api/traces";
-import { getSessionAnalytics } from "@/lib/api/sessions";
+import { getTraceAnalytics, getTraceHeatmap } from "@/lib/api/traces";
+import { getSessionAnalytics, getSessionHeatmap } from "@/lib/api/sessions";
 import {
   getTraceScoreSummary,
   getTraceScoreDistribution,
@@ -22,8 +23,14 @@ import {
 jest.mock("@/components/providers/ProjectProvider", () => ({
   useProject: () => ({ currentProject: { id: "project" } }),
 }));
-jest.mock("@/lib/api/traces", () => ({ getTraceAnalytics: jest.fn() }));
-jest.mock("@/lib/api/sessions", () => ({ getSessionAnalytics: jest.fn() }));
+jest.mock("@/lib/api/traces", () => ({
+  getTraceAnalytics: jest.fn(),
+  getTraceHeatmap: jest.fn(),
+}));
+jest.mock("@/lib/api/sessions", () => ({
+  getSessionAnalytics: jest.fn(),
+  getSessionHeatmap: jest.fn(),
+}));
 jest.mock("@/lib/api/evaluations", () => ({
   getTraceScoreSummary: jest.fn(),
   getTraceScoreTrend: jest.fn(),
@@ -77,6 +84,8 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.mocked(getTraceHeatmap).mockResolvedValue([]);
+  jest.mocked(getSessionHeatmap).mockResolvedValue([]);
   jest.mocked(getTraceAnalytics).mockResolvedValue([]);
   jest.mocked(getSessionAnalytics).mockResolvedValue([]);
   jest.mocked(getTraceScoreSummary).mockResolvedValue([]);
@@ -233,8 +242,8 @@ it("plots error counts, latency and stacked token usage from the existing shared
   ).getAllByRole("listitem");
   expect(averages[0]).toHaveTextContent(/beta.*1 call.*6/);
   expect(averages[1]).toHaveTextContent(/alpha.*3 calls.*1.3/);
-  // Three activity payloads and one hourly heatmap.
-  expect(getTraceAnalytics).toHaveBeenCalledTimes(4);
+  expect(getTraceAnalytics).toHaveBeenCalledTimes(3);
+  expect(getTraceHeatmap).toHaveBeenCalledTimes(1);
 });
 
 it("links the selected score row to its details and keeps the chart view when changing metrics", async () => {
@@ -386,7 +395,11 @@ it("scopes summary, distribution and trend queries by target, interval and range
   const weekly = sessionQueries.filter((p) => p.granularity === "week");
   expect(weekly).toHaveLength(1);
   const [range] = weekly;
-  expect(sessionQueries).toContainEqual({ ...range, granularity: "hour" });
+  expect(sessionQueries.some((p) => p.granularity === "hour")).toBe(false);
+  expect(getSessionHeatmap).toHaveBeenLastCalledWith({
+    started_after: range.started_after,
+    started_before: range.started_before,
+  });
   expect(getSessionScoreSummary).toHaveBeenCalledWith({
     date_from: range.started_after,
     date_to: range.started_before,
@@ -408,7 +421,8 @@ it("isolates request errors and lets a panel retry", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   await screen.findByRole("slider", { name: "Score distribution" });
   expect(getTraceScoreSummary).toHaveBeenCalledTimes(3);
-  expect(getTraceAnalytics).toHaveBeenCalledTimes(4);
+  expect(getTraceAnalytics).toHaveBeenCalledTimes(3);
+  expect(getTraceHeatmap).toHaveBeenCalledTimes(1);
 });
 
 it("compares score averages across adjacent equal-length windows", () => {
@@ -425,6 +439,53 @@ it("compares score averages across adjacent equal-length windows", () => {
   });
 });
 
+it("batches dense bars without losing exact readings or rebuilding the axes on hover", () => {
+  const tick = jest.fn(String);
+  const scale = { size: 2160, tick, label: (i: number) => "Hour " + i };
+  const data = Array.from({ length: scale.size }, (_, index) => ({
+    index,
+    values: [index === 1 ? 9999 : 2, 7],
+  })).filter((p) => p.index !== 2);
+  render(
+    <SeriesChart
+      title="Dense tokens"
+      variant="columns"
+      data={data}
+      scale={scale}
+      series={[
+        { name: "Input", color: "text-brand-blue" },
+        { name: "Output", color: "text-brand-yellow" },
+      ]}
+    />,
+  );
+  const chart = screen.getByRole("slider", { name: "Dense tokens" });
+  const paths = chart.querySelectorAll("path");
+  expect(paths).toHaveLength(2);
+  for (const path of paths) {
+    expect(path.getAttribute("d")?.match(/M/g)).toHaveLength(data.length);
+  }
+  tick.mockClear();
+  fireEvent(
+    chart,
+    new MouseEvent("pointermove", { bubbles: true, clientX: 250 }),
+  );
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("Input 2, Output 7"),
+  );
+  fireEvent.keyDown(chart, { key: "Home" });
+  fireEvent.keyDown(chart, { key: "ArrowRight" });
+  expect(chart).toHaveAttribute(
+    "aria-valuetext",
+    "Hour 1, Input 9,999, Output 7",
+  );
+  expect(chart.querySelectorAll("rect")).toHaveLength(2);
+  fireEvent.keyDown(chart, { key: "ArrowRight" });
+  expect(chart).toHaveAttribute("aria-valuetext", "Hour 2, No observations");
+  expect(chart.querySelectorAll("rect")).toHaveLength(0);
+  expect(tick).not.toHaveBeenCalled();
+});
+
 it("groups hourly activity in UTC and distinguishes uncovered hours from quiet ones", () => {
   const from = "2026-03-02T00:20:00Z";
   const to = "2026-03-02T03:00:00Z";
@@ -435,7 +496,9 @@ it("groups hourly activity in UTC and distinguishes uncovered hours from quiet o
   ];
   expect(weekCells(from, to, rows).slice(0, 4)).toEqual([4, 0, 0, null]);
   expect(weekCells(from, "2026-03-09T02:00:00Z", rows)[0]).toBe(10);
-  render(<WeekHeatmap from={from} to={to} unit="trace" rows={rows} />);
+  const cells = weekCells(from, to, [{ hour_of_week: 0, count: 4 }]);
+  expect(cells).toEqual(weekCells(from, to, rows));
+  render(<WeekHeatmap cells={cells} unit="trace" />);
   const grid = screen.getByRole("slider", {
     name: "Activity by weekday and hour UTC",
   });
@@ -451,7 +514,10 @@ it("groups hourly activity in UTC and distinguishes uncovered hours from quiet o
   expect(grid).toHaveAttribute("aria-valuenow", "0");
 });
 
-it("shares the selected window across the activity, latency and heatmap charts", async () => {
+it("uses compact heatmap counts and reuses the activity response at hourly resolution", async () => {
+  jest
+    .mocked(getTraceHeatmap)
+    .mockResolvedValue([{ hour_of_week: 12, count: 45 }]);
   jest
     .mocked(getTraceAnalytics)
     .mockImplementation(async ({ metric, started_after }) =>
@@ -476,9 +542,18 @@ it("shares the selected window across the activity, latency and heatmap charts",
     "aria-valuetext",
     expect.stringContaining("Gap 750ms, P50 150ms · P99 900ms"),
   );
-  expect(
-    screen.getByRole("slider", { name: "Activity by weekday and hour UTC" }),
-  ).toHaveAttribute("aria-valuetext", expect.stringContaining("100 traces"));
+  const heatmap = () =>
+    screen.getByRole("slider", { name: "Activity by weekday and hour UTC" });
+  expect(heatmap()).toHaveAttribute(
+    "aria-valuetext",
+    "Mon · 12:00 UTC · 45 traces",
+  );
+  const { started_after, started_before } =
+    jest.mocked(getTraceAnalytics).mock.calls[0][0];
+  expect(getTraceHeatmap).toHaveBeenCalledWith({
+    started_after,
+    started_before,
+  });
   fireEvent.click(screen.getByRole("button", { name: "24h" }));
   await screen.findByRole("slider", { name: "Trace volume" });
   const hourly = jest
@@ -486,7 +561,12 @@ it("shares the selected window across the activity, latency and heatmap charts",
     .mock.calls.map(([params]) => params)
     .filter((p) => p.metric === "volume" && p.granularity === "hour");
   // The 24h preset shares one hourly query across all three charts.
-  expect(hourly).toHaveLength(2);
+  expect(hourly).toHaveLength(1);
+  expect(getTraceHeatmap).toHaveBeenCalledTimes(1);
+  expect(heatmap()).toHaveAttribute(
+    "aria-valuetext",
+    expect.stringContaining("100 traces"),
+  );
 });
 
 it("normalizes token shares per interval, totals the ratio and preserves undefined ratios", async () => {
