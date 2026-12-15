@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.context import ApiContext
 from app.api.dependencies import require_project
 from app.api.v1.routes.traces import TraceResponse, _trace_to_response
-from app.api.v1.schemas import PaginatedResponse
+from app.api.v1.schemas import ActivityHeatmapCell, PaginatedResponse
 from app.infrastructure.db.engine import get_db_session
 from app.registry.constants import (
     AnalyticsGranularity,
@@ -112,6 +112,20 @@ async def list_sessions(
     )
     items = [_row_to_session_summary(r) for r in rows]
     return PaginatedResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/analytics/heatmap", response_model=list[ActivityHeatmapCell])
+async def get_session_heatmap(
+    ctx: ApiContext = Depends(require_project),
+    session: AsyncSession = Depends(get_db_session),
+    started_after: datetime = Query(...),
+    started_before: datetime = Query(...),
+) -> list[ActivityHeatmapCell]:
+    """Group sessions by the UTC hour of their first trace in the window, omitting empty hours."""
+    rows = await TraceService(session).get_activity_heatmap(
+        ctx.project.id, started_after, started_before, by_session=True
+    )
+    return [ActivityHeatmapCell(hour_of_week=slot, count=count) for slot, count in rows]
 
 
 @router.get("/analytics", response_model=list[SessionAnalyticsBucket])
