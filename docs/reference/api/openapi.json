@@ -3,7 +3,7 @@
   "info": {
     "title": "PandaProbe API",
     "description": "Open-source agent engineering platform \u2014 trace LLM calls, evaluate agent performance, and monitor AI pipelines.",
-    "version": "0.11.0",
+    "version": "0.12.0",
     "license": {
       "name": "GNU Affero General Public License v3.0 only",
       "identifier": "AGPL-3.0-only"
@@ -364,6 +364,78 @@
                     }
                   ],
                   "title": "Response Get Analytics Traces Analytics Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/traces/analytics/heatmap": {
+      "get": {
+        "tags": [
+          "traces"
+        ],
+        "summary": "Get Trace Heatmap",
+        "description": "Count trace starts by UTC hour of week, omitting empty hours.\n\nAuth: `Bearer` + `X-Project-ID` | `X-API-Key` + `X-Project-Name`",
+        "operationId": "get_trace_heatmap_traces_analytics_heatmap_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "ApiKey": []
+          },
+          {
+            "ProjectID": []
+          },
+          {
+            "ProjectName": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "started_after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "title": "Started After"
+            }
+          },
+          {
+            "name": "started_before",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "title": "Started Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ActivityHeatmapCell"
+                  },
+                  "title": "Response Get Trace Heatmap Traces Analytics Heatmap Get"
                 }
               }
             }
@@ -1145,6 +1217,78 @@
                     "$ref": "#/components/schemas/SessionAnalyticsBucket"
                   },
                   "title": "Response Get Session Analytics Sessions Analytics Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/analytics/heatmap": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Get Session Heatmap",
+        "description": "Group sessions by the UTC hour of their first trace in the window, omitting empty hours.\n\nAuth: `Bearer` + `X-Project-ID` | `X-API-Key` + `X-Project-Name`",
+        "operationId": "get_session_heatmap_sessions_analytics_heatmap_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "ApiKey": []
+          },
+          {
+            "ProjectID": []
+          },
+          {
+            "ProjectName": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "started_after",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "title": "Started After"
+            }
+          },
+          {
+            "name": "started_before",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "title": "Started Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ActivityHeatmapCell"
+                  },
+                  "title": "Response Get Session Heatmap Sessions Analytics Heatmap Get"
                 }
               }
             }
@@ -4638,6 +4782,28 @@
         ],
         "title": "APIKeyResponse",
         "description": "Returned after creating an API key \u2014 includes the raw key once."
+      },
+      "ActivityHeatmapCell": {
+        "properties": {
+          "hour_of_week": {
+            "type": "integer",
+            "maximum": 167.0,
+            "minimum": 0.0,
+            "title": "Hour Of Week"
+          },
+          "count": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hour_of_week",
+          "count"
+        ],
+        "title": "ActivityHeatmapCell",
+        "description": "One occupied hour of the UTC week, starting at Monday 00:00."
       },
       "AddMemberRequest": {
         "properties": {
