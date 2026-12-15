@@ -336,6 +336,7 @@
                       "POST /traces",
                       "GET /traces",
                       "GET /traces/analytics",
+                      "GET /traces/analytics/heatmap",
                       "GET /traces/users",
                       "POST /traces/batch/delete",
                       "POST /traces/batch/tags",
@@ -351,6 +352,7 @@
                     "pages": [
                       "GET /sessions",
                       "GET /sessions/analytics",
+                      "GET /sessions/analytics/heatmap",
                       "GET /sessions/{session_id}",
                       "DELETE /sessions/{session_id}"
                     ]
