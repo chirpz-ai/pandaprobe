@@ -7,6 +7,22 @@ from httpx import AsyncClient
 from .factories import build_span_payload
 
 
+async def test_heatmap_folds_utc_weeks_with_exclusive_end(client: AsyncClient, seed_trace) -> None:
+    monday = datetime(2026, 3, 2, 0, 30, tzinfo=timezone.utc)
+    end = monday + timedelta(days=8)
+    for started in (monday - timedelta(seconds=1), monday, monday + timedelta(weeks=1), end):
+        await seed_trace(started_at=started, ended_at=started + timedelta(seconds=1))
+    sunday = datetime.fromisoformat("2026-03-08T16:00:00-07:00")
+    await seed_trace(started_at=sunday, ended_at=sunday + timedelta(seconds=1))
+
+    response = await client.get(
+        "/traces/analytics/heatmap",
+        params={"started_after": monday.isoformat(), "started_before": end.isoformat()},
+    )
+    assert response.status_code == 200
+    assert response.json() == [{"hour_of_week": 0, "count": 2}, {"hour_of_week": 167, "count": 1}]
+
+
 async def test_analytics_volume_by_day(client: AsyncClient, seed_trace) -> None:
     now = datetime.now(timezone.utc)
     day1 = now - timedelta(days=2)
