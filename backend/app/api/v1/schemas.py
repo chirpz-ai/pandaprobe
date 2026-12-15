@@ -2,9 +2,16 @@
 
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 T = TypeVar("T")
+
+
+class ActivityHeatmapCell(BaseModel):
+    """One occupied hour of the UTC week, starting at Monday 00:00."""
+
+    hour_of_week: int = Field(ge=0, le=167)
+    count: int = Field(gt=0)
 
 
 class PaginatedResponse(BaseModel, Generic[T]):
