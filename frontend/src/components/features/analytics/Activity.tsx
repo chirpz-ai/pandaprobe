@@ -18,6 +18,7 @@ import {
   SeriesChart,
   Legend,
   type Series,
+  type ChartPoint,
 } from "@/components/charts/SeriesChart";
 import { timeScale } from "@/components/charts/scales";
 import {
@@ -42,7 +43,8 @@ type Column = {
   value: string;
   query: UseQueryResult<Bucket[]>;
   series: Series[];
-  rows: { bucket: string; values: (number | null)[]; detail?: string }[];
+  // Only the selected metric needs per-bucket points and tooltip strings.
+  points: (bucketIndex: (bucket: string) => number) => ChartPoint[];
   line?: boolean;
   format?: (value: number) => string;
   tickFormat?: (value: number) => string;
@@ -100,10 +102,7 @@ function Activity({
   const { from, to, interval } = filters;
   const scale = timeScale(from, to, interval);
   const metric = columns[selected];
-  const points = metric.rows.map(({ bucket, ...values }) => ({
-    index: scale.index(bucket),
-    ...values,
-  }));
+  const points = metric.points(scale.index);
   const hasValues = points.some((p) => p.values.some((v) => v != null));
   const empty = !hasValues
     ? "No measurements in this period"
@@ -183,13 +182,14 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           query: traces,
           value: formatNumber(count),
           series: [{ name: "Traces", color: blue }],
-          rows: traffic.map((b) => ({
-            bucket: b.bucket,
-            values: [b.trace_count],
-            detail:
-              formatNumber(b.error_count) +
-              (b.error_count === 1 ? " error" : " errors"),
-          })),
+          points: (bucketIndex) =>
+            traffic.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.trace_count],
+              detail:
+                formatNumber(b.error_count) +
+                (b.error_count === 1 ? " error" : " errors"),
+            })),
         },
         {
           label: "Errors",
@@ -198,13 +198,14 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           query: traces,
           value: formatNumber(errors),
           series: [{ name: "Errors", color: red }],
-          rows: traffic.map((b) => ({
-            bucket: b.bucket,
-            values: [b.error_count],
-            detail: b.trace_count
-              ? formatPercent(b.error_count / b.trace_count) + " of traces"
-              : undefined,
-          })),
+          points: (bucketIndex) =>
+            traffic.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.error_count],
+              detail: b.trace_count
+                ? formatPercent(b.error_count / b.trace_count) + " of traces"
+                : undefined,
+            })),
         },
         {
           label: "Error rate",
@@ -217,15 +218,16 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
           tickFormat: (n) => formatNumber(n * 100) + "%",
           domain: [0, rate ? 0.01 : 1],
           series: [{ name: "Error rate", color: red }],
-          rows: traffic.map((b) => ({
-            bucket: b.bucket,
-            values: [b.trace_count ? b.error_count / b.trace_count : null],
-            detail:
-              formatNumber(b.error_count) +
-              " of " +
-              formatNumber(b.trace_count) +
-              " traces",
-          })),
+          points: (bucketIndex) =>
+            traffic.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.trace_count ? b.error_count / b.trace_count : null],
+              detail:
+                formatNumber(b.error_count) +
+                " of " +
+                formatNumber(b.trace_count) +
+                " traces",
+            })),
         },
         {
           label: "Latency",
@@ -243,15 +245,16 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
             { name: "P90", color: yellow },
             { name: "P99", color: red },
           ],
-          rows: traffic.map((b) => ({
-            bucket: b.bucket,
-            values: [
-              b.avg_latency_ms,
-              b.p50_latency_ms,
-              b.p90_latency_ms,
-              b.p99_latency_ms,
-            ],
-          })),
+          points: (bucketIndex) =>
+            traffic.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [
+                b.avg_latency_ms,
+                b.p50_latency_ms,
+                b.p90_latency_ms,
+                b.p99_latency_ms,
+              ],
+            })),
         },
         {
           label: "Tokens",
@@ -264,11 +267,12 @@ export function TraceActivity({ filters }: { filters: AnalyticsFilters }) {
             { name: "Prompt", color: blue },
             { name: "Completion", color: yellow },
           ],
-          rows: spans.map((b) => ({
-            bucket: b.bucket,
-            values: [b.prompt_tokens, b.completion_tokens],
-            detail: formatNumber(b.total_tokens) + " tokens total",
-          })),
+          points: (bucketIndex) =>
+            spans.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.prompt_tokens, b.completion_tokens],
+              detail: formatNumber(b.total_tokens) + " tokens total",
+            })),
         },
       ]}
     />
@@ -290,10 +294,11 @@ export function SessionActivity({ filters }: { filters: AnalyticsFilters }) {
           query,
           value: formatNumber(count),
           series: [{ name: "Sessions", color: blue }],
-          rows: rows.map((b) => ({
-            bucket: b.bucket,
-            values: [b.session_count],
-          })),
+          points: (bucketIndex) =>
+            rows.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.session_count],
+            })),
         },
         {
           label: "Traces / session",
@@ -304,10 +309,11 @@ export function SessionActivity({ filters }: { filters: AnalyticsFilters }) {
           line: true,
           format: (n) => n.toFixed(2),
           series: [{ name: "Traces", color: green }],
-          rows: rows.map((b) => ({
-            bucket: b.bucket,
-            values: [b.avg_traces_per_session],
-          })),
+          points: (bucketIndex) =>
+            rows.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.avg_traces_per_session],
+            })),
         },
         {
           label: "Duration",
@@ -320,10 +326,11 @@ export function SessionActivity({ filters }: { filters: AnalyticsFilters }) {
           format: duration,
           tickFormat: duration,
           series: [{ name: "Duration", color: yellow }],
-          rows: rows.map((b) => ({
-            bucket: b.bucket,
-            values: [b.avg_session_duration_ms],
-          })),
+          points: (bucketIndex) =>
+            rows.map((b) => ({
+              index: bucketIndex(b.bucket),
+              values: [b.avg_session_duration_ms],
+            })),
         },
       ]}
     />
