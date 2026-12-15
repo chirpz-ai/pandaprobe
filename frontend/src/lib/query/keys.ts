@@ -32,6 +32,8 @@ export const queryKeys = {
     detail: (sessionId: string) => ["sessions", "detail", sessionId] as const,
   },
   evaluations: {
+    runStatus: (projectId: string, mode: "trace" | "session", runId: string) =>
+      ["evalRunPoll", projectId, mode, runId] as const,
     traceRuns: {
       all: (projectId: string) => ["traceRuns", projectId] as const,
       list: (projectId: string, params: Record<string, unknown>) =>

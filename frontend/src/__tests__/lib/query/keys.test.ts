@@ -25,6 +25,12 @@ describe("queryKeys", () => {
     ]);
   });
 
+  it("scopes evaluation status by project, mode, and run", () => {
+    expect(
+      queryKeys.evaluations.runStatus("proj-1", "session", "run-1"),
+    ).toEqual(["evalRunPoll", "proj-1", "session", "run-1"]);
+  });
+
   it("evaluations.traceRuns.list includes params", () => {
     const params = { limit: 50, offset: 0 };
     expect(queryKeys.evaluations.traceRuns.list("proj-1", params)).toEqual([

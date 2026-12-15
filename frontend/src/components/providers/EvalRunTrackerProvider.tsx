@@ -11,7 +11,12 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useQueries,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { Loader2 } from "lucide-react";
 import { getTraceRun, getSessionRun } from "@/lib/api/evaluations";
 import { EvaluationStatus } from "@/lib/api/enums";
@@ -63,8 +68,33 @@ const TERMINAL_STATES: ReadonlySet<string> = new Set([
 ]);
 
 const POLL_INTERVAL_MS = 3000;
+const RETRY_INTERVAL_MS = 10_000;
 const MAX_POLL_DURATION_MS = 15 * 60 * 1000;
-const CLEANUP_CHECK_INTERVAL_MS = 60_000;
+
+function isPermanentPollError(error: unknown): boolean {
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return (
+    status !== undefined &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429
+  );
+}
+
+function pollRetryDelay(error: unknown): number {
+  const retryAfter = isAxiosError(error)
+    ? error.response?.headers?.["retry-after"]
+    : undefined;
+  if (typeof retryAfter !== "string") return RETRY_INTERVAL_MS;
+
+  const delay = /^\d+$/.test(retryAfter)
+    ? Number(retryAfter) * 1000
+    : Date.parse(retryAfter) - Date.now();
+  return Number.isFinite(delay)
+    ? Math.max(RETRY_INTERVAL_MS, Math.min(delay, MAX_POLL_DURATION_MS))
+    : RETRY_INTERVAL_MS;
+}
 
 export function EvalRunTrackerProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingRun[]>([]);
@@ -72,7 +102,7 @@ export function EvalRunTrackerProvider({ children }: { children: ReactNode }) {
   const register = useCallback((run: RegisterInput) => {
     setPending((prev) => {
       if (prev.some((p) => p.runId === run.runId)) return prev;
-      return [...prev, { ...run, registeredAt: Date.now() }];
+      return [...prev, { ...run, registeredAt: performance.now() }];
     });
   }, []);
 
@@ -116,7 +146,7 @@ function EvalRunPoller() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const projectId = useProjectId() ?? "";
-  const lastStatusRef = useRef<Record<string, string>>({});
+  const handledRuns = useRef(new WeakSet<PendingRun>());
 
   const trackerPending = tracker?.pending;
   const pending = useMemo(() => trackerPending ?? [], [trackerPending]);
@@ -124,56 +154,76 @@ function EvalRunPoller() {
 
   useEffect(() => {
     if (!unregister || pending.length === 0) return;
-    const timer = setInterval(() => {
-      const now = Date.now();
-      pending.forEach((p) => {
-        if (now - p.registeredAt > MAX_POLL_DURATION_MS) {
-          unregister(p.runId);
-        }
-      });
-    }, CLEANUP_CHECK_INTERVAL_MS);
-    return () => clearInterval(timer);
-  }, [pending, unregister]);
+    const earliestDeadline = pending.reduce(
+      (earliest, run) =>
+        Math.min(earliest, run.registeredAt + MAX_POLL_DURATION_MS),
+      Infinity,
+    );
+    const timer = setTimeout(
+      () => {
+        const now = performance.now();
+        pending.forEach((p) => {
+          if (
+            now - p.registeredAt >= MAX_POLL_DURATION_MS &&
+            !handledRuns.current.has(p)
+          ) {
+            handledRuns.current.add(p);
+            unregister(p.runId);
+            toast({
+              title: "Evaluation tracking timed out",
+              description: "Check Evaluation Runs for the latest status.",
+            });
+          }
+        });
+      },
+      Math.max(0, Math.ceil(earliestDeadline - performance.now())),
+    );
+    return () => clearTimeout(timer);
+  }, [pending, unregister, toast]);
 
   const results = useQueries({
-    queries: pending.map((p) => ({
-      queryKey: ["evalRunPoll", p.mode, p.runId] as const,
-      queryFn: () =>
-        p.mode === "trace" ? getTraceRun(p.runId) : getSessionRun(p.runId),
-      refetchInterval: (query: {
-        state: { data?: { status?: string }; error: unknown };
-      }) => {
-        if (query.state.error) return false;
-        const status = query.state.data?.status;
-        if (status && TERMINAL_STATES.has(status)) return false;
-        return POLL_INTERVAL_MS;
-      },
-      refetchIntervalInBackground: false,
-      staleTime: 0,
-      gcTime: 0,
-    })),
+    queries: pending.map((p) =>
+      queryOptions({
+        queryKey: queryKeys.evaluations.runStatus(projectId, p.mode, p.runId),
+        queryFn: ({ signal }) =>
+          p.mode === "trace"
+            ? getTraceRun(p.runId, signal)
+            : getSessionRun(p.runId, signal),
+        refetchInterval: ({ state: { data, error } }) => {
+          if (data && TERMINAL_STATES.has(data.status)) return false;
+          if (isPermanentPollError(error)) return false;
+          return error ? pollRetryDelay(error) : POLL_INTERVAL_MS;
+        },
+        // The poll interval owns retries and respects the upstream retry delay.
+        retry: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+        refetchIntervalInBackground: false,
+        staleTime: 0,
+        gcTime: 0,
+      }),
+    ),
   });
 
   useEffect(() => {
     if (!unregister) return;
     results.forEach((r, idx) => {
       const p = pending[idx];
-      if (!p) return;
+      if (!p || handledRuns.current.has(p)) return;
 
-      if (r.error) {
-        delete lastStatusRef.current[p.runId];
+      if (isPermanentPollError(r.error)) {
+        handledRuns.current.add(p);
         unregister(p.runId);
+        toast({
+          title: "Could not track evaluation",
+          description: "Check Evaluation Runs for the latest status.",
+        });
         return;
       }
 
-      const status = r.data?.status;
-      if (!status) return;
-
-      const prev = lastStatusRef.current[p.runId];
-      lastStatusRef.current[p.runId] = status;
-
-      if (prev === status) return;
-      if (!TERMINAL_STATES.has(status)) return;
+      const run = r.data;
+      if (!run || !TERMINAL_STATES.has(run.status)) return;
+      handledRuns.current.add(p);
 
       p.targetIds.forEach((targetId) => {
         const scoresKey =
@@ -188,12 +238,15 @@ function EvalRunPoller() {
           p.mode === "trace"
             ? queryKeys.evaluations.traceRuns.all(projectId)
             : queryKeys.evaluations.sessionRuns.all(projectId);
+        const scoresKey =
+          p.mode === "trace"
+            ? queryKeys.evaluations.traceScores.all(projectId)
+            : queryKeys.evaluations.sessionScores.all(projectId);
         queryClient.invalidateQueries({ queryKey: runsKey });
+        queryClient.invalidateQueries({ queryKey: scoresKey });
       }
 
-      showCompletionToast(toast, r.data as EvalRunResponse);
-
-      delete lastStatusRef.current[p.runId];
+      showCompletionToast(toast, run);
       unregister(p.runId);
     });
   }, [results, pending, queryClient, unregister, projectId, toast]);
@@ -231,9 +284,12 @@ function showCompletionToast(
       parts.push(`${run.failed_count} metric ${failureWord}`);
     }
     toast({
-      title: "Evaluation complete",
+      title:
+        run.failed_count > 0
+          ? "Evaluation completed with metric failures"
+          : "Evaluation complete",
       description: parts.join(" · "),
-      variant: "success",
+      variant: run.failed_count > 0 ? "default" : "success",
     });
   }
 }
@@ -241,7 +297,12 @@ function showCompletionToast(
 type PollResult = {
   data?: EvalRunResponse;
   error: unknown;
-  isPending?: boolean;
+};
+
+type PendingRunItem = {
+  pending: PendingRun;
+  data?: EvalRunResponse;
+  retrying: boolean;
 };
 
 function PendingRunsPill({
@@ -259,13 +320,14 @@ function PendingRunsPill({
   const items = pending.map((p, idx) => ({
     pending: p,
     data: results[idx]?.data,
+    retrying: Boolean(results[idx]?.error),
   }));
 
   const single = items.length === 1 ? items[0] : null;
 
   const summary = single
     ? formatSingleSummary(single)
-    : `Running ${items.length} evaluations`;
+    : `Tracking ${items.length} evaluations`;
 
   if (!portalTarget) return null;
 
@@ -280,23 +342,25 @@ function PendingRunsPill({
         )}
       >
         <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
-        <span className="truncate max-w-[280px]">{summary}</span>
+        <span role="status" className="truncate max-w-[280px]">
+          {summary}
+        </span>
       </div>
     </Tooltip>,
     portalTarget,
   );
 }
 
-function formatSingleSummary(item: {
-  pending: PendingRun;
-  data?: EvalRunResponse;
-}): string {
+function formatSingleSummary(item: PendingRunItem): string {
   const name = item.data?.name ?? null;
-  const prefix = name
-    ? `Running '${truncate(name, 28)}'`
-    : "Running evaluation";
+  const label = name ? `'${truncate(name, 28)}'` : "evaluation";
+  const status = item.retrying
+    ? `Retrying status for ${label}`
+    : item.data?.status === EvaluationStatus.RUNNING
+      ? `Running ${label}`
+      : `Queued ${label}`;
   const progress = formatProgress(item.data);
-  return progress ? `${prefix} · ${progress}` : prefix;
+  return progress ? `${status} · ${progress}` : status;
 }
 
 function formatProgress(run: EvalRunResponse | undefined): string | null {
@@ -308,24 +372,22 @@ function formatProgress(run: EvalRunResponse | undefined): string | null {
   return `${done}/${total}`;
 }
 
-function PendingTooltipContent({
-  items,
-}: {
-  items: { pending: PendingRun; data?: EvalRunResponse }[];
-}) {
+function PendingTooltipContent({ items }: { items: PendingRunItem[] }) {
   return (
     <div className="space-y-1.5 min-w-[220px] max-w-[320px] max-h-[240px] overflow-y-auto py-0.5">
       {items.map((item) => {
         const name = item.data?.name ?? null;
         const progress = formatProgress(item.data);
-        const status = item.data?.status ?? "Queued";
+        const status = item.retrying
+          ? "Retrying status"
+          : (item.data?.status?.toLowerCase() ?? "queued");
         return (
           <div key={item.pending.runId} className="text-caption font-mono">
             <div className="text-text truncate">
               {name ?? `${item.pending.mode} evaluation`}
             </div>
             <div className="text-text-muted">
-              <span className="capitalize">{status.toLowerCase()}</span>
+              <span className="capitalize">{status}</span>
               {progress && <span> · {progress}</span>}
               {item.data && item.data.failed_count > 0 && (
                 <span className="text-error">

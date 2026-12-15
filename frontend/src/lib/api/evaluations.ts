@@ -85,9 +85,13 @@ export async function listTraceRuns(params?: {
   return res.data;
 }
 
-export async function getTraceRun(runId: string): Promise<EvalRunResponse> {
+export async function getTraceRun(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<EvalRunResponse> {
   const res = await client.get<EvalRunResponse>(
     `/evaluations/trace-runs/${runId}`,
+    { signal },
   );
   return res.data;
 }
@@ -250,9 +254,13 @@ export async function listSessionRuns(params?: {
   return res.data;
 }
 
-export async function getSessionRun(runId: string): Promise<EvalRunResponse> {
+export async function getSessionRun(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<EvalRunResponse> {
   const res = await client.get<EvalRunResponse>(
     `/evaluations/session-runs/${runId}`,
+    { signal },
   );
   return res.data;
 }
