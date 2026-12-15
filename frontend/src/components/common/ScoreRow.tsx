@@ -44,9 +44,7 @@ export type ScoreItem = TraceScoreResponse | SessionScoreResponse;
 /**
  * A single score row with inline "annotate" editing for trace scores,
  * delete-with-confirm for both trace and session scores, and a rich
- * metadata inspector. Designed to be rendered inside any scrollable
- * sidebar (scores sidebar on trace/session detail pages, eval run
- * detail sidebar, etc.).
+ * metadata inspector for the evaluation run sidebar.
  */
 export function ScoreRow({
   score,
@@ -57,10 +55,8 @@ export function ScoreRow({
   onScoreUpdated?: () => void;
   onScoreDeleted?: () => void;
 }) {
-  const { toast } = useToast();
   const traceScore = "trace_id" in score ? (score as TraceScoreResponse) : null;
   const [editing, setEditing] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState(false);
 
   const targetKind = traceScore ? "trace" : "session";
@@ -73,20 +69,6 @@ export function ScoreRow({
     navigator.clipboard.writeText(targetId);
     setCopiedTarget(true);
     setTimeout(() => setCopiedTarget(false), 2000);
-  }
-
-  async function handleDelete() {
-    try {
-      if (traceScore) {
-        await deleteTraceScore(score.id);
-      } else {
-        await deleteSessionScore(score.id);
-      }
-      toast({ title: "Score deleted", variant: "success" });
-      onScoreDeleted?.();
-    } catch (err) {
-      toast({ title: extractErrorMessage(err), variant: "error" });
-    }
   }
 
   if (editing && traceScore) {
@@ -112,30 +94,11 @@ export function ScoreRow({
             {score.value ?? "—"}
           </span>
         </span>
-        <div className="flex items-center gap-1 flex-shrink-0">
-          {traceScore && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 gap-1 text-text-muted hover:text-text"
-              onClick={() => setEditing(true)}
-              aria-label="Annotate score"
-            >
-              <SquarePen className="h-3 w-3" />
-              annotate
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 gap-1 text-text-muted hover:text-error"
-            onClick={() => setConfirmDelete(true)}
-            aria-label="Delete score"
-          >
-            <Trash2 className="h-3 w-3" />
-            delete
-          </Button>
-        </div>
+        <ScoreActions
+          score={score}
+          onEdit={() => setEditing(true)}
+          onScoreDeleted={onScoreDeleted}
+        />
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 mb-2">
@@ -217,7 +180,66 @@ export function ScoreRow({
           </div>
         )}
       </div>
+    </div>
+  );
+}
 
+export function ScoreActions({
+  score,
+  onEdit,
+  onScoreDeleted,
+  compact = false,
+}: {
+  score: ScoreItem;
+  onEdit?: () => void;
+  onScoreDeleted?: () => void;
+  compact?: boolean;
+}) {
+  const { toast } = useToast();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const traceScore = "trace_id" in score;
+
+  async function handleDelete() {
+    try {
+      if (traceScore) {
+        await deleteTraceScore(score.id);
+      } else {
+        await deleteSessionScore(score.id);
+      }
+      toast({ title: "Score deleted", variant: "success" });
+      onScoreDeleted?.();
+    } catch (err) {
+      toast({ title: extractErrorMessage(err), variant: "error" });
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-1 flex-shrink-0">
+      {traceScore && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 gap-1 text-text-muted hover:text-text"
+          onClick={onEdit}
+          disabled={!onEdit}
+          aria-label="Annotate score"
+          title="Annotate score"
+        >
+          <SquarePen className="h-3 w-3" />
+          {!compact && "annotate"}
+        </Button>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 gap-1 text-text-muted hover:text-error"
+        onClick={() => setConfirmDelete(true)}
+        aria-label="Delete score"
+        title="Delete score"
+      >
+        <Trash2 className="h-3 w-3" />
+        {!compact && "delete"}
+      </Button>
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
@@ -231,7 +253,7 @@ export function ScoreRow({
   );
 }
 
-function EditableTraceScoreRow({
+export function EditableTraceScoreRow({
   score,
   onCancel,
   onSaved,
@@ -298,9 +320,9 @@ function EditableTraceScoreRow({
 
   return (
     <div className="px-4 py-3 bg-surface-hi/30">
-      <div className="flex items-center justify-between mb-2 gap-2">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className="text-xs font-mono text-warning font-medium whitespace-nowrap">
+      <div className="flex flex-wrap items-center justify-between mb-2 gap-2">
+        <div className="flex items-center gap-2 min-w-0 flex-1 basis-60">
+          <span className="min-w-0 text-xs font-mono text-warning font-medium wrap-anywhere">
             {score.name}
           </span>
           <span className="text-text-muted text-xs font-mono">=</span>
@@ -308,7 +330,8 @@ function EditableTraceScoreRow({
             value={value}
             onChange={(e) => setValue(e.target.value)}
             placeholder="value"
-            className="h-7 text-xs px-2 flex-1 min-w-0"
+            aria-label="Score value"
+            className="h-7 text-xs px-2 flex-1 min-w-20"
             disabled={saving}
           />
         </div>
@@ -353,6 +376,7 @@ function EditableTraceScoreRow({
         <Textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
+          aria-label="Reason"
           placeholder="Reasoning for this score"
           className="min-h-[60px] text-xs"
           disabled={saving}
@@ -366,6 +390,7 @@ function EditableTraceScoreRow({
         <Textarea
           value={metadataText}
           onChange={(e) => setMetadataText(e.target.value)}
+          aria-label="Metadata (JSON)"
           placeholder="{}"
           spellCheck={false}
           className={cn(
@@ -447,7 +472,15 @@ export function MetadataSection({ data }: { data: Record<string, unknown> }) {
   );
 }
 
-function MetadataValue({ data, depth }: { data: unknown; depth: number }) {
+export function MetadataValue({
+  data,
+  depth = 0,
+  collapseNested = false,
+}: {
+  data: unknown;
+  depth?: number;
+  collapseNested?: boolean;
+}) {
   if (data === null || data === undefined) {
     return <span className="text-text-muted text-caption font-mono">null</span>;
   }
@@ -526,7 +559,13 @@ function MetadataValue({ data, depth }: { data: unknown; depth: number }) {
           <FlatKVTable entries={leafEntries} nested={depth > 0} />
         )}
         {nestedEntries.map(([key, val]) => (
-          <NestedSection key={key} label={key} value={val} depth={depth} />
+          <NestedSection
+            key={key}
+            label={key}
+            value={val}
+            depth={depth}
+            defaultOpen={!collapseNested && depth < 1}
+          />
         ))}
       </div>
     );
@@ -644,7 +683,10 @@ function ObjectArrayTable({
           {items.map((item, i) => (
             <tr key={i} className="border-b border-divider last:border-0">
               {allKeys.map((k) => (
-                <td key={k} className="px-2 py-1.5 whitespace-nowrap">
+                <td
+                  key={k}
+                  className="px-2 py-1.5 align-top [overflow-wrap:anywhere]"
+                >
                   <PrimitiveValue value={item[k]} />
                 </td>
               ))}
@@ -660,12 +702,14 @@ function NestedSection({
   label,
   value,
   depth,
+  defaultOpen,
 }: {
   label: string;
   value: unknown;
   depth: number;
+  defaultOpen: boolean;
 }) {
-  const [open, setOpen] = useState(depth < 1);
+  const [open, setOpen] = useState(defaultOpen);
   const toggle = useCallback(() => setOpen((e) => !e), []);
 
   return (
@@ -673,6 +717,7 @@ function NestedSection({
       <button
         type="button"
         onClick={toggle}
+        aria-expanded={open}
         className="flex items-center gap-1 text-caption font-mono text-text-muted hover:text-text transition-colors py-1"
       >
         {open ? (
@@ -681,6 +726,9 @@ function NestedSection({
           <ChevronRight className="h-2.5 w-2.5" />
         )}
         <span className="font-medium">{label}</span>
+        {Array.isArray(value) && (
+          <span className="ml-1 text-text-muted">({value.length})</span>
+        )}
       </button>
       {open && (
         <div className="mt-1.5 ml-1">
