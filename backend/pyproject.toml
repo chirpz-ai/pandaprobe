@@ -1,6 +1,6 @@
 [project]
 name = "pandaprobe"
-version = "0.11.0"
+version = "0.12.0"
 license = "AGPL-3.0-only"
 description = "Open-source agent tracing and evaluation service"
 readme = "README.md"
