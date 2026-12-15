@@ -15,6 +15,7 @@ import type {
   BatchTagsRequest,
   BatchTagsResponse,
   AnalyticsBucket,
+  ActivityHeatmapCell,
   TokenCostBucket,
   TopModel,
   UserSummary,
@@ -75,6 +76,16 @@ export async function getTraceAnalytics<M extends AnalyticsMetric>(
   const res = await client.get<TraceAnalyticsResult<M>>("/traces/analytics", {
     params,
   });
+  return res.data;
+}
+
+export async function getTraceHeatmap(
+  params: Pick<TraceAnalyticsParams, "started_after" | "started_before">,
+): Promise<ActivityHeatmapCell[]> {
+  const res = await client.get<ActivityHeatmapCell[]>(
+    "/traces/analytics/heatmap",
+    { params },
+  );
   return res.data;
 }
 
