@@ -16,7 +16,9 @@ const colors = [
   "bg-brand-blue",
 ];
 
-type Observation = { bucket: string; count: number };
+type Observation =
+  | { bucket: string; count: number }
+  | { hour_of_week: number; count: number };
 
 function position(timestamp: number) {
   const utc = new Date(timestamp);
@@ -33,6 +35,10 @@ export function weekCells(from: string, to: string, rows: Observation[]) {
     cells[position(start + i * hour)] = 0;
   }
   for (const row of rows) {
+    if ("hour_of_week" in row) {
+      cells[row.hour_of_week] = row.count;
+      continue;
+    }
     const t = Date.parse(row.bucket);
     if (!(t >= start && t < end)) continue;
     const slot = position(t);
@@ -42,18 +48,13 @@ export function weekCells(from: string, to: string, rows: Observation[]) {
 }
 
 export function WeekHeatmap({
-  from,
-  to,
-  rows,
+  cells,
   unit,
 }: {
-  from: string;
-  to: string;
-  rows: Observation[];
+  cells: (number | null)[];
   unit: string;
 }) {
   const [active, setActive] = useState<number | null>(null);
-  const cells = weekCells(from, to, rows);
   const max = Math.max(...cells.map((c) => c ?? 0));
   const peak = cells.indexOf(max);
   const index = active ?? Math.max(peak, 0);
