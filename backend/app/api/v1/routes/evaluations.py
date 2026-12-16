@@ -198,8 +198,12 @@ class EvalRunResponse(BaseModel):
     status: EvaluationStatus
     metric_names: list[str]
     total_targets: int
-    evaluated_count: int
-    failed_count: int
+    evaluated_count: int = Field(
+        description="Targets processed by the run, including targets that were unavailable when the worker reached them."
+    )
+    failed_count: int = Field(
+        description="Failed metric executions. Multiple metrics can fail for a single processed target."
+    )
     created_at: str
     completed_at: str | None
     project_id: UUID
