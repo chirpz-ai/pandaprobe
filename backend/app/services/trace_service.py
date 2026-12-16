@@ -267,6 +267,17 @@ class TraceService:
 
     # -- Analytics -------------------------------------------------------
 
+    async def get_activity_heatmap(
+        self,
+        project_id: UUID,
+        started_after: datetime,
+        started_before: datetime,
+        *,
+        by_session: bool,
+    ) -> list[Row[Any]]:
+        """Return the occupied hours of a UTC week for trace or session starts."""
+        return await self._repo.get_activity_heatmap(project_id, started_after, started_before, by_session=by_session)
+
     async def get_trace_analytics(
         self,
         project_id: UUID,

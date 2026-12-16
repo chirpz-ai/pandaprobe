@@ -6,7 +6,19 @@ rss: true
 
 Release history for the **PandaProbe Core Platform**.
 
-Core service version `v0.11.0`
+Core service version `v0.12.0`
+
+<Update label="v0.12.0" tags={["Analytics", "Dashboard", "API"]}>
+  ### Trace and session analytics
+
+  - Explore activity, token usage, latency, and evaluation scores in interactive charts. Compare up to four metrics over time or inspect a single session’s score history.
+  - Added `GET /traces/analytics/heatmap` and `GET /sessions/analytics/heatmap`. Each returns up to 168 counts grouped by weekday and hour in UTC. Sessions count once, at their first trace in the selected range.
+  - Dense charts now reuse the plot as you move between intervals, keeping tooltips responsive without dropping data points.
+
+  ### Evaluations and details
+
+  - Search metrics or browse by family in Evaluate and Monitors. Expand multiple scores to compare judge reasoning, and open the Metadata tab to inspect session details.
+</Update>
 
 <Update label="v0.11.0" tags={["Evaluation", "Reflect"]}>
   ### Built-in trace judges

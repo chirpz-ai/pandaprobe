@@ -65,8 +65,15 @@ export const queryKeys = {
       ["sessionMetrics", projectId] as const,
   },
   analytics: {
+    heatmap: (
+      projectId: string,
+      unit: "trace" | "session",
+      params: Record<string, unknown>,
+    ) => ["analytics", "heatmap", projectId, unit, params] as const,
     traces: (projectId: string, params: Record<string, unknown>) =>
       ["analytics", "traces", projectId, params] as const,
+    sessions: (projectId: string, params: Record<string, unknown>) =>
+      ["analytics", "sessions", projectId, params] as const,
     scores: (projectId: string, params: Record<string, unknown>) =>
       ["analytics", "scores", projectId, params] as const,
   },

@@ -21,12 +21,12 @@ import type {
   CreateBatchSessionEvalRunRequest,
   EvalRunResponse,
   ProviderInfo,
-  MetricSummary,
 } from "@/lib/api/types";
 import {
   PROVIDER_MODELS,
   DEFAULT_SIGNAL_WEIGHTS,
 } from "@/lib/constants/evalModels";
+import { MetricPicker } from "@/components/features/MetricPicker";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import {
@@ -114,17 +114,6 @@ export function EvaluationSidebar({
     () => (providersQuery.data ?? []).filter((p) => p.key in PROVIDER_MODELS),
     [providersQuery.data],
   );
-
-  const metrics: MetricSummary[] = metricsQuery.data ?? [];
-
-  const toggleMetric = (metricName: string) => {
-    setSelectedMetrics((prev) => {
-      const next = new Set(prev);
-      if (next.has(metricName)) next.delete(metricName);
-      else next.add(metricName);
-      return next;
-    });
-  };
 
   const canSubmit =
     !submitting && selectedMetrics.size > 0 && targetIds.length > 0;
@@ -232,62 +221,15 @@ export function EvaluationSidebar({
             )}
           </div>
 
-          <div className="px-4 py-4">
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="block text-xs font-mono text-text-primary">
-                Metrics <span className="text-error">*</span>
-              </label>
-              <span className="text-caption font-mono text-text-muted">
-                {selectedMetrics.size}/{metrics.length}
-              </span>
-            </div>
-            {metricsQuery.isPending ? (
-              <p className="text-caption font-mono text-text-muted py-2">
-                Loading metrics…
-              </p>
-            ) : metricsQuery.error ? (
-              <p className="text-caption font-mono text-error py-2">
-                {extractErrorMessage(metricsQuery.error)}
-              </p>
-            ) : metrics.length === 0 ? (
-              <p className="text-caption font-mono text-text-muted py-2">
-                No metrics available
-              </p>
-            ) : (
-              <div className="max-h-64 overflow-y-auto rounded-md bg-bg/30 p-1 space-y-1">
-                {metrics.map((metric) => {
-                  const checked = selectedMetrics.has(metric.name);
-                  return (
-                    <label
-                      key={metric.name}
-                      className={cn(
-                        "flex items-start gap-2 rounded-md px-2 py-2 cursor-pointer hover:bg-surface-hi transition-colors",
-                        checked && "bg-surface-hi/40",
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleMetric(metric.name)}
-                        disabled={submitting}
-                        className="mt-0.5 flex-shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <span className="text-xs font-mono text-text truncate block">
-                          {metric.name}
-                        </span>
-                        {metric.description && (
-                          <p className="mt-0.5 text-caption font-mono text-text-muted line-clamp-2">
-                            {metric.description}
-                          </p>
-                        )}
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <MetricPicker
+            key={open ? mode : "closed"}
+            metrics={metricsQuery.data ?? []}
+            loading={metricsQuery.isPending}
+            error={metricsQuery.error}
+            selected={selectedMetrics}
+            onChange={setSelectedMetrics}
+            disabled={!open || submitting}
+          />
 
           <div className="px-4 py-4">
             <label className="block text-xs font-mono text-text-primary mb-1.5">

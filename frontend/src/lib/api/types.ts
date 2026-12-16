@@ -379,6 +379,12 @@ export interface BatchTagsResponse {
   updated: number;
 }
 
+export interface ActivityHeatmapCell {
+  /** UTC, with Monday 00:00 at index 0 and Sunday 23:00 at 167. */
+  hour_of_week: number;
+  count: number;
+}
+
 export interface AnalyticsBucket {
   bucket: string;
   trace_count: number;
@@ -620,7 +626,7 @@ export interface SessionScoreResponse {
   project_id: string;
   name: string;
   data_type: string;
-  value: string;
+  value: string | null;
   source: string;
   status: string;
   eval_run_id: string | null;

@@ -4,6 +4,7 @@ import type {
   SessionDetail,
   SessionDeleteResponse,
   SessionAnalyticsBucket,
+  ActivityHeatmapCell,
   PaginatedResponse,
 } from "./types";
 import type { SessionSortBy, SortOrder, AnalyticsGranularity } from "./enums";
@@ -41,6 +42,16 @@ export async function getSessionAnalytics(
 ): Promise<SessionAnalyticsBucket[]> {
   const res = await client.get<SessionAnalyticsBucket[]>(
     "/sessions/analytics",
+    { params },
+  );
+  return res.data;
+}
+
+export async function getSessionHeatmap(
+  params: Pick<SessionAnalyticsParams, "started_after" | "started_before">,
+): Promise<ActivityHeatmapCell[]> {
+  const res = await client.get<ActivityHeatmapCell[]>(
+    "/sessions/analytics/heatmap",
     { params },
   );
   return res.data;
