@@ -147,6 +147,10 @@ export interface UsageResponse {
   traces: number;
   trace_evals: number;
   session_evals: number;
+  decision_trace_evals?: number;
+  decision_session_evals?: number;
+  miner?: { traces: number; sessions: number };
+  miner_events?: number;
   total_events: number;
   remaining_events: number | null;
   limits: Pick<
@@ -154,6 +158,7 @@ export interface UsageResponse {
     | "included_events"
     | "max_members"
     | "monitoring_allowed"
+    | "miner_allowed"
     | "pay_as_you_go"
     | "monthly_price_cents"
   >;
@@ -161,6 +166,17 @@ export interface UsageResponse {
 
 interface CategoryUsage {
   used: number;
+}
+
+export interface ProjectUsage {
+  project_id: string;
+  name: string;
+  traces: number;
+  trace_evals: number;
+  session_evals: number;
+  decision_trace_evals: number;
+  decision_session_evals: number;
+  miner_events: number;
 }
 
 export interface BillingResponse {
@@ -173,6 +189,10 @@ export interface BillingResponse {
   traces: CategoryUsage;
   trace_evals: CategoryUsage;
   session_evals: CategoryUsage;
+  decision_trace_evals?: CategoryUsage;
+  decision_session_evals?: CategoryUsage;
+  miner_events?: number;
+  projects?: ProjectUsage[];
   total_events: number;
   included_events: number | null;
   remaining_events: number | null;
@@ -190,6 +210,9 @@ export interface UsageHistoryItem {
   trace_count: number;
   trace_eval_count: number;
   session_eval_count: number;
+  decision_trace_eval_count?: number;
+  decision_session_eval_count?: number;
+  miner_events?: number;
   billed: boolean;
   stripe_invoice_id: string | null;
 }
@@ -198,6 +221,7 @@ export interface PlanInfo {
   name: string;
   included_events: number | null;
   monitoring_allowed: boolean;
+  miner_allowed?: boolean;
   max_members: number | null;
   pay_as_you_go: boolean;
   monthly_price_cents: number;
