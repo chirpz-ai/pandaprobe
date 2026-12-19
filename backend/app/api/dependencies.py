@@ -308,3 +308,83 @@ async def _resolve_api_key(
         user=None,
         logger=log,
     )
+
+
+async def get_miner_context(
+    request: Request,
+    bearer: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    _org_id: str | None = Depends(_org_id_scheme),
+    x_project_id: str | None = Depends(_project_id_scheme),
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+) -> ApiContext:
+    """Management-plane JWT plus verified project and live subscription. Never accept an SDK key."""
+    from app.infrastructure.db.repositories.miner_repo import subscription
+    from app.registry.settings import Environment
+
+    if (
+        "X-API-Key" in request.headers
+        or (not settings.AUTH_ENABLED and settings.APP_ENV != Environment.DEVELOPMENT)
+        or (not bearer and settings.AUTH_ENABLED)
+    ):
+        raise AuthenticationError("Miner requires management authentication.")
+    if not x_project_id:
+        raise ValidationError("X-Project-ID is required.")
+    # Parallel viewport requests must not queue behind a last-sign-in update or
+    # trigger signup side effects. The dashboard has already provisioned the principal.
+    claims = await asyncio.to_thread(get_auth_adapter().verify_token, bearer.credentials if bearer else "dev-no-auth")
+    try:
+        project_id = UUID(x_project_id)
+        org_id = UUID(_org_id) if _org_id else None
+    except ValueError:
+        raise ValidationError("Invalid organization or project identifier.") from None
+    user = await UserRepository(session).get_user_by_external_id(claims.sub)
+    project = await ProjectRepository(session).get_project(project_id)
+    identity = IdentityRepository(session)
+    if (
+        not user
+        or not project
+        or (org_id and project.org_id != org_id)
+        or not await identity.get_membership(user.id, project.org_id)
+    ):
+        raise AuthenticationError("Invalid project context.")
+    organization = await identity.get_organization(project.org_id)
+    if not organization:
+        raise AuthenticationError("Invalid project context.")
+    await subscription(session, project.id)
+    request_id = getattr(request.state, "request_id", "unknown")
+    ctx = ApiContext(
+        request_id=request_id,
+        auth_method=AuthMethod.JWT,
+        user=user,
+        project=project,
+        organization=organization,
+        logger=structlog.get_logger().bind(
+            request_id=request_id, org_id=str(organization.id), project_id=str(project.id)
+        ),
+    )
+    request.state.api_context = ctx
+    return ctx
+
+
+async def require_miner_writer(
+    ctx: ApiContext = Depends(get_miner_context), session: AsyncSession = Depends(get_db_session, scope="function")
+) -> ApiContext:
+    """Keep the authenticated member, project and subscription valid through command commit."""
+    from app.infrastructure.db.repositories.miner_repo import verify_access
+
+    await verify_access(session, ctx.project.id, ctx.organization.id, ctx.user.id, write=True)
+    return ctx
+
+
+async def require_miner_admin(
+    ctx: ApiContext = Depends(get_miner_context), session: AsyncSession = Depends(get_db_session, scope="function")
+) -> ApiContext:
+    """Restrict egress, budget, history and lifecycle changes to project organization admins."""
+    from app.infrastructure.db.repositories.miner_repo import verify_access
+    from app.registry.constants import MembershipRole
+    from app.registry.exceptions import AuthorizationError
+
+    role = await verify_access(session, ctx.project.id, ctx.organization.id, ctx.user.id, write=True)
+    if role not in {MembershipRole.OWNER, MembershipRole.ADMIN}:
+        raise AuthorizationError("Admin or Owner role required.")
+    return ctx
