@@ -7,6 +7,7 @@ from app.api.v1.routes import (
     cli,
     evaluations,
     health,
+    miner,
     organizations,
     projects,
     sessions,
@@ -29,4 +30,5 @@ v1_router.include_router(cli.router)
 v1_router.include_router(traces.router)
 v1_router.include_router(sessions.router)
 v1_router.include_router(evaluations.router)
+v1_router.include_router(miner.router)
 v1_router.include_router(webhooks.router)
