@@ -504,11 +504,15 @@ async def create_eval_run(
     )
     usage_svc = UsageService(redis_client, session)
     billable = prepared.run.total_targets * len(body.metrics)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable)
+    await usage_svc.check_and_increment(
+        ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable, project_id=ctx.project.id
+    )
     try:
         run = await svc.dispatch_run(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable)
+        await usage_svc.rollback_increment(
+            ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable, project_id=ctx.project.id
+        )
         raise
 
     AnalyticsService().eval_run_created(
@@ -552,11 +556,15 @@ async def create_batch_eval_run(
     )
     usage_svc = UsageService(redis_client, session)
     billable = prepared.run.total_targets * len(body.metrics)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable)
+    await usage_svc.check_and_increment(
+        ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable, project_id=ctx.project.id
+    )
     try:
         run = await svc.dispatch_run(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable)
+        await usage_svc.rollback_increment(
+            ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable, project_id=ctx.project.id
+        )
         raise
 
     AnalyticsService().eval_run_created(
@@ -656,11 +664,15 @@ async def retry_failed_eval_run(
         else prepared.run.total_targets * len(prepared.run.metric_names)
     )
     usage_svc = UsageService(redis_client, session)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable)
+    await usage_svc.check_and_increment(
+        ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable, project_id=ctx.project.id
+    )
     try:
         run = await svc.dispatch_run(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable)
+        await usage_svc.rollback_increment(
+            ctx.organization.id, UsageCategory.TRACE_EVALS, count=billable, project_id=ctx.project.id
+        )
         raise
     return _run_to_detail(run)
 
@@ -1057,11 +1069,15 @@ async def create_session_eval_run(
     )
     usage_svc = UsageService(redis_client, session)
     billable = prepared.run.total_targets * len(body.metrics)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable)
+    await usage_svc.check_and_increment(
+        ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable, project_id=ctx.project.id
+    )
     try:
         run = await svc.dispatch_run(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable)
+        await usage_svc.rollback_increment(
+            ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable, project_id=ctx.project.id
+        )
         raise
 
     AnalyticsService().session_eval_run_created(
@@ -1102,11 +1118,15 @@ async def create_batch_session_eval_run(
     )
     usage_svc = UsageService(redis_client, session)
     billable = prepared.run.total_targets * len(body.metrics)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable)
+    await usage_svc.check_and_increment(
+        ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable, project_id=ctx.project.id
+    )
     try:
         run = await svc.dispatch_run(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable)
+        await usage_svc.rollback_increment(
+            ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable, project_id=ctx.project.id
+        )
         raise
 
     AnalyticsService().session_eval_run_created(
@@ -1198,11 +1218,15 @@ async def retry_failed_session_eval_run(
     prepared = await svc.prepare_retry_failed_session_run(run_id, ctx.project.id)
     usage_svc = UsageService(redis_client, session)
     billable = prepared.run.total_targets * len(prepared.run.metric_names)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable)
+    await usage_svc.check_and_increment(
+        ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable, project_id=ctx.project.id
+    )
     try:
         run = await svc.dispatch_run(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable)
+        await usage_svc.rollback_increment(
+            ctx.organization.id, UsageCategory.SESSION_EVALS, count=billable, project_id=ctx.project.id
+        )
         raise
     return _run_to_detail(run)
 
@@ -1755,11 +1779,11 @@ async def trigger_monitor(
     category = UsageCategory.TRACE_EVALS if prepared.target_type == "TRACE" else UsageCategory.SESSION_EVALS
     usage_svc = UsageService(redis_client, session)
     billable = prepared.run.total_targets * len(prepared.run.metric_names)
-    await usage_svc.check_and_increment(ctx.organization.id, category, count=billable)
+    await usage_svc.check_and_increment(ctx.organization.id, category, count=billable, project_id=ctx.project.id)
     try:
         run = await svc.dispatch_trigger_monitor(prepared)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, category, count=billable)
+        await usage_svc.rollback_increment(ctx.organization.id, category, count=billable, project_id=ctx.project.id)
         raise
     return _run_to_detail(run)
 
