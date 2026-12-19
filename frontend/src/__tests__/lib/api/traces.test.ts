@@ -66,6 +66,16 @@ describe("traces API", () => {
     expect(result.trace_id).toBe("abc");
   });
 
+  it("pins scoped trace reads to their project and cancellation signal", async () => {
+    const request = {
+      expectedScope: { org: "team", project: "booking" },
+      signal: new AbortController().signal,
+    };
+    mockClient.get.mockResolvedValue({ data: { trace_id: "abc" } });
+    await getTrace("abc", request);
+    expect(mockClient.get).toHaveBeenCalledWith("/traces/abc", request);
+  });
+
   it("updateTrace patches /traces/:id", async () => {
     mockClient.patch.mockResolvedValue({ data: { trace_id: "abc" } });
     await updateTrace("abc", { name: "updated" });
