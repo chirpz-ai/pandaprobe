@@ -1,5 +1,7 @@
 "use client";
 
+import { MinerSubtotal } from "@/components/features/miner/MinerSubtotal";
+
 import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -198,6 +200,14 @@ export default function ProjectHomePage() {
               ))}
             </dl>
           </div>
+        )}
+        {usageQuery.data && (
+          <MinerSubtotal
+            traces={usageQuery.data.decision_trace_evals}
+            sessions={usageQuery.data.decision_session_evals}
+            total={usageQuery.data.miner_events}
+            source={usageQuery.data.miner}
+          />
         )}
       </section>
 
