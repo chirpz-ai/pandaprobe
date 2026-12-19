@@ -11,6 +11,8 @@ const config: Config = {
       },
     ],
   },
+  // Standalone Next.js builds include a second copy of the package manifest.
+  modulePathIgnorePatterns: ["<rootDir>/.next/"],
   moduleNameMapper: {
     "^@/(.*)$": "<rootDir>/src/$1",
   },
