@@ -1,4 +1,4 @@
-import { client } from "./client";
+import { client, type ProjectRequest } from "./client";
 import type {
   TraceCreate,
   TraceUpdate,
@@ -117,8 +117,14 @@ export async function batchUpdateTags(
   return res.data;
 }
 
-export async function getTrace(traceId: string): Promise<TraceResponse> {
-  const res = await client.get<TraceResponse>(`/traces/${traceId}`);
+export async function getTrace(
+  traceId: string,
+  request?: ProjectRequest,
+): Promise<TraceResponse> {
+  const path = `/traces/${traceId}`;
+  const res = request
+    ? await client.get<TraceResponse>(path, request)
+    : await client.get<TraceResponse>(path);
   return res.data;
 }
 
