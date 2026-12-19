@@ -1,19 +1,39 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { cn } from "@/lib/utils/cn";
 import type { TraceResponse } from "@/lib/api/types";
 import { buildTree } from "@/lib/utils/trace-timeline";
 import { WaterfallTabs } from "./WaterfallTabs";
 import { SpanDetailPanel } from "./SpanDetailPanel";
 
-export function SpanWaterfall({ trace }: { trace: TraceResponse }) {
+export function SpanWaterfall({
+  trace,
+  initialSpanId,
+}: {
+  trace: TraceResponse;
+  initialSpanId?: string | null;
+}) {
   const tree = useMemo(() => buildTree(trace.spans), [trace.spans]);
-  const [selectedId, setSelectedId] = useState("trace");
+  const startingSpan = useMemo(
+    () =>
+      initialSpanId && trace.spans.some((s) => s.span_id === initialSpanId)
+        ? initialSpanId
+        : null,
+    [trace.spans, initialSpanId],
+  );
+  const [selectedId, setSelectedId] = useState(startingSpan ?? "trace");
+  const treeRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const [mobilePane, setMobilePane] = useState<"waterfall" | "details">(
-    "waterfall",
+    startingSpan ? "details" : "waterfall",
   );
+  useEffect(() => {
+    if (startingSpan)
+      treeRef.current
+        ?.querySelector<HTMLElement>('button[aria-pressed="true"]')
+        ?.scrollIntoView?.({ block: "center" });
+  }, [startingSpan]);
   const selectedSpan =
     trace.spans.find((span) => span.span_id === selectedId) ?? null;
   const handleSelect = useCallback((id: string) => {
@@ -24,6 +44,14 @@ export function SpanWaterfall({ trace }: { trace: TraceResponse }) {
 
   return (
     <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden border border-border bg-surface">
+      {initialSpanId && !startingSpan && (
+        <p
+          role="status"
+          className="border-b border-divider px-3 py-2 text-xs text-text-muted"
+        >
+          The referenced span is unavailable in this trace.
+        </p>
+      )}
       <div
         className="flex border-b border-divider lg:hidden"
         aria-label="Trace panels"
@@ -50,6 +78,7 @@ export function SpanWaterfall({ trace }: { trace: TraceResponse }) {
       <div className="flex flex-1 min-h-0 min-w-0">
         <section
           aria-label="Trace spans"
+          ref={treeRef}
           className={cn(
             "min-w-0 w-full lg:w-[48%] lg:shrink-0 lg:border-r border-border overflow-auto bg-surface",
             mobilePane !== "waterfall" && "hidden lg:block",
