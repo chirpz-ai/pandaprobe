@@ -75,8 +75,11 @@ describe("organizations API", () => {
 
   it("listMembers gets /organizations/:id/members", async () => {
     mockClient.get.mockResolvedValue({ data: [] });
-    await listMembers("o1");
-    expect(mockClient.get).toHaveBeenCalledWith("/organizations/o1/members");
+    const { signal } = new AbortController();
+    await listMembers("o1", signal);
+    expect(mockClient.get).toHaveBeenCalledWith("/organizations/o1/members", {
+      signal,
+    });
   });
 
   it("createInvitation posts to /organizations/:id/invitations", async () => {
