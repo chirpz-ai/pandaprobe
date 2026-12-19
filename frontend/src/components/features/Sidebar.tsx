@@ -9,6 +9,7 @@ import {
   ListTree,
   Layers,
   CheckCircle,
+  Orbit,
   BarChart3,
   Building2,
   Users,
@@ -320,6 +321,11 @@ export function Sidebar() {
         label: "Evaluations",
         href: projectBase ? `${projectBase}/evaluations` : orgBase,
         icon: <CheckCircle className="h-4 w-4" />,
+      },
+      {
+        label: "Miner",
+        href: projectBase ? `${projectBase}/miner` : orgBase,
+        icon: <Orbit className="h-4 w-4" />,
       },
       {
         label: "Analytics",
