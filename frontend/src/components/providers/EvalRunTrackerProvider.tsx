@@ -178,8 +178,8 @@ function EvalRunPoller() {
       p.targetIds.forEach((targetId) => {
         const scoresKey =
           p.mode === "trace"
-            ? [...queryKeys.traces.detail(targetId), "scores"]
-            : [...queryKeys.sessions.detail(targetId), "scores"];
+            ? queryKeys.traces.scores(projectId, targetId)
+            : queryKeys.sessions.scores(projectId, targetId);
         queryClient.invalidateQueries({ queryKey: scoresKey });
       });
 
