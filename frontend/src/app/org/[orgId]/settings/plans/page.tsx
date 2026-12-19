@@ -200,6 +200,7 @@ function PlanFeatures({ plan }: { plan: PlanInfo }) {
   const features = [
     ...(planFeatures[plan.name] ?? []),
     ...(plan.monitoring_allowed ? ["Automated monitoring"] : []),
+    ...(plan.miner_allowed ? ["Miner failure discovery"] : []),
   ];
   return (
     <ul className="grid content-start gap-x-4 gap-y-1 text-sm text-text-dim @sm/details:grid-cols-2">
