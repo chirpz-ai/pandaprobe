@@ -19,19 +19,19 @@ from app.core.miner.investigation import InvestigationContext, Reference
 from app.core.miner.policy import POLICY_VERSION, PRICE_VERSION, Mutation
 from app.core.miner.views import AuditLane, InboxLane, Review, Selection, View, Viewport
 from app.infrastructure.db.engine import get_db_session
-from app.infrastructure.db.repositories.miner_dispatch import current_control
-from app.infrastructure.db.repositories.miner_issues import IssueRepository
+from app.infrastructure.db.repositories.miner_dispatch_repo import current_control
+from app.infrastructure.db.repositories.miner_issues_repo import IssueRepository
 from app.infrastructure.db.repositories.miner_repo import verify_access
-from app.infrastructure.db.repositories.miner_views import MinerViews
+from app.infrastructure.db.repositories.miner_views_repo import MinerViews
 from app.infrastructure.redis.client import get_redis
 from app.infrastructure.redis.miner_health import dispatch_status
 from app.registry.constants import MembershipRole
 from app.registry.exceptions import ConflictError
 from app.registry.settings import settings
-from app.services.miner_evidence import EvidenceService
+from app.services.miner_evidence_service import EvidenceService
 from app.services.miner_service import MinerService
-from app.services.miner_usage import MinerUsage
-from app.services.miner_viewport import read_viewport
+from app.services.miner_usage_service import MinerUsage
+from app.services.miner_viewport_service import read_viewport
 
 VARY = "Authorization, X-Organization-ID, X-Project-ID"
 
