@@ -1,14 +1,21 @@
 """PostgreSQL repository for subscriptions and usage records."""
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.billing.entities import Subscription, UsageRecord
-from app.infrastructure.db.models import SubscriptionModel, UsageRecordModel
+from app.core.billing.entities import Subscription, UsageHistoryRecord, UsageRecord
+from app.infrastructure.db.models import (
+    DecisionUsageModel,
+    MinerMeterModel,
+    ProjectModel,
+    SubscriptionModel,
+    UsageProjectModel,
+    UsageRecordModel,
+)
 from app.registry.constants import SubscriptionPlan, SubscriptionStatus
 
 
@@ -25,6 +32,7 @@ class BillingRepository:
         org_id: UUID,
         plan: SubscriptionPlan = SubscriptionPlan.HOBBY,
         *,
+        status: SubscriptionStatus = SubscriptionStatus.ACTIVE,
         stripe_customer_id: str | None = None,
         stripe_subscription_id: str | None = None,
         period_start: datetime | None = None,
@@ -37,7 +45,7 @@ class BillingRepository:
         row = SubscriptionModel(
             org_id=org_id,
             plan=plan.value,
-            status=SubscriptionStatus.ACTIVE.value,
+            status=status.value,
             stripe_customer_id=stripe_customer_id,
             stripe_subscription_id=stripe_subscription_id,
             current_period_start=start,
@@ -50,7 +58,7 @@ class BillingRepository:
     async def get_subscription_by_org(self, org_id: UUID) -> Subscription | None:
         """Fetch the subscription for an organization."""
         stmt = select(SubscriptionModel).where(SubscriptionModel.org_id == org_id)
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        row = (await self._session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
         return self._to_subscription(row) if row else None
 
     async def get_subscription_by_stripe_customer(self, stripe_customer_id: str) -> Subscription | None:
@@ -59,10 +67,14 @@ class BillingRepository:
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         return self._to_subscription(row) if row else None
 
-    async def get_subscription_by_stripe_subscription(self, stripe_subscription_id: str) -> Subscription | None:
-        """Look up a subscription by Stripe subscription ID."""
+    async def get_subscription_by_stripe_subscription(
+        self, stripe_subscription_id: str, *, lock: bool = False
+    ) -> Subscription | None:
+        """Look up the current owner of an external subscription, optionally fencing admission."""
         stmt = select(SubscriptionModel).where(SubscriptionModel.stripe_subscription_id == stripe_subscription_id)
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        if lock:
+            stmt = stmt.with_for_update(key_share=True)
+        row = (await self._session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
         return self._to_subscription(row) if row else None
 
     async def update_subscription(self, org_id: UUID, **fields: object) -> Subscription | None:
@@ -72,10 +84,19 @@ class BillingRepository:
         ).scalar_one_or_none()
         if row is None:
             return None
+        old_plan, old_status = row.plan, row.status
         for key, value in fields.items():
             if hasattr(row, key):
                 setattr(row, key, value)
         await self._session.flush()
+        if (old_plan, old_status) != (row.plan, row.status) and (
+            row.plan == SubscriptionPlan.HOBBY
+            or row.status not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE)
+            or old_plan != row.plan
+        ):
+            from app.infrastructure.db.repositories.miner_repo import suspend_org
+
+            await suspend_org(self._session, org_id)
         return self._to_subscription(row)
 
     async def list_subscriptions_by_plan(
@@ -153,6 +174,23 @@ class BillingRepository:
 
     # -- Usage records --------------------------------------------------------
 
+    async def earlier_period_today(self, org_id: UUID, period_start: datetime) -> bool:
+        """Has this UTC date's original counter key already been used for another period?"""
+        midnight = period_start.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        return bool(
+            await self._session.scalar(
+                select(
+                    select(UsageRecordModel.id)
+                    .where(
+                        UsageRecordModel.org_id == org_id,
+                        UsageRecordModel.period_start >= midnight,
+                        UsageRecordModel.period_start < period_start,
+                    )
+                    .exists()
+                )
+            )
+        )
+
     async def lock_usage_sync(self, usage_key: str) -> None:
         """Serialize reads of a period's Redis hash until commit, even before its first usage row exists."""
         await self._session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(usage_key, 0))))
@@ -179,7 +217,7 @@ class BillingRepository:
             UsageRecordModel.org_id == org_id,
             UsageRecordModel.period_start == period_start,
         )
-        row = (await self._session.execute(stmt)).scalar_one_or_none()
+        row = (await self._session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
         return self._to_usage(row) if row else None
 
     async def get_or_create_usage_record(
@@ -210,27 +248,75 @@ class BillingRepository:
         period_start: datetime,
         period_end: datetime,
         *,
-        trace_count: int = 0,
-        trace_eval_count: int = 0,
-        session_eval_count: int = 0,
+        trace_count: int | None = 0,
+        trace_eval_count: int | None = 0,
+        session_eval_count: int | None = 0,
     ) -> None:
-        """Replace all three usage counts with one Redis snapshot."""
-        counts = dict(
+        """Apply original counters, including late carryover, without touching decision or report fields.
+
+        A missing Redis field is not an explicit zero. The latter can happen
+        after a rollback, so never infer either value from a different counter.
+        """
+        supplied = dict(
             trace_count=trace_count, trace_eval_count=trace_eval_count, session_eval_count=session_eval_count
         )
+        counts = {key: value for key, value in supplied.items() if value is not None}
+        if not counts:
+            return
         stmt = pg_insert(UsageRecordModel).values(
             org_id=org_id, period_start=period_start, period_end=period_end, **counts
         )
         stmt = stmt.on_conflict_do_update(
             constraint="uq_usage_record_org_period",
             set_={**counts, "updated_at": datetime.now(timezone.utc)},
-            where=or_(
-                UsageRecordModel.trace_count != trace_count,
-                UsageRecordModel.trace_eval_count != trace_eval_count,
-                UsageRecordModel.session_eval_count != session_eval_count,
-            ),
+            where=or_(*(getattr(UsageRecordModel, key) != value for key, value in counts.items())),
         )
         await self._session.execute(stmt.returning(UsageRecordModel), execution_options={"populate_existing": True})
+
+    async def project_counts(self, org_id: UUID, period_start: datetime) -> dict[str, int]:
+        """Read the project attribution of the three original counters without trace content."""
+        rows = await self._session.execute(
+            select(
+                UsageProjectModel.project_id,
+                UsageProjectModel.trace_count,
+                UsageProjectModel.trace_eval_count,
+                UsageProjectModel.session_eval_count,
+            ).where(UsageProjectModel.org_id == org_id, UsageProjectModel.period_start == period_start)
+        )
+        return {
+            f"{project}:{category}": value
+            for project, *values in rows
+            for category, value in zip(("traces", "trace_evals", "session_evals"), values, strict=True)
+            if value
+        }
+
+    async def save_project_counts(
+        self, org_id: UUID, period_start: datetime, counters: dict[UUID, dict[str, int]]
+    ) -> None:
+        """Checkpoint an absolute Redis snapshot under the existing period synchronization lock."""
+        if not counters:
+            return
+        records = [
+            dict(
+                org_id=org_id,
+                period_start=period_start,
+                project_id=project,
+                trace_count=counts.get("traces", 0),
+                trace_eval_count=counts.get("trace_evals", 0),
+                session_eval_count=counts.get("session_evals", 0),
+            )
+            for project, counts in sorted(counters.items())
+        ]
+        insert = pg_insert(UsageProjectModel)
+        keys = ("trace_count", "trace_eval_count", "session_eval_count")
+        await self._session.execute(
+            insert.on_conflict_do_update(
+                index_elements=["org_id", "period_start", "project_id"],
+                set_={key: insert.excluded[key] for key in keys},
+                where=or_(*(getattr(UsageProjectModel, key) != insert.excluded[key] for key in keys)),
+            ),
+            records,
+        )
 
     async def mark_billed(self, org_id: UUID, period_start: datetime, stripe_invoice_id: str | None) -> None:
         """Mark a usage record as billed with the Stripe invoice ID."""
@@ -252,6 +338,8 @@ class BillingRepository:
         reported_trace_count: int,
         reported_trace_eval_count: int,
         reported_session_eval_count: int,
+        reported_decision_trace_eval_count: int | None = None,
+        reported_decision_session_eval_count: int | None = None,
     ) -> None:
         """Advance the high-water mark after reporting overages to Stripe."""
         stmt = (
@@ -264,20 +352,50 @@ class BillingRepository:
                 reported_trace_count=reported_trace_count,
                 reported_trace_eval_count=reported_trace_eval_count,
                 reported_session_eval_count=reported_session_eval_count,
+                reported_decision_trace_eval_count=func.coalesce(
+                    reported_decision_trace_eval_count, UsageRecordModel.reported_decision_trace_eval_count
+                ),
+                reported_decision_session_eval_count=func.coalesce(
+                    reported_decision_session_eval_count, UsageRecordModel.reported_decision_session_eval_count
+                ),
             )
         )
         await self._session.execute(stmt)
 
-    async def list_usage_history(self, org_id: UUID, *, limit: int = 12) -> list[UsageRecord]:
-        """Return past usage records for an org, most recent first."""
+    async def list_usage_history(self, org_id: UUID, *, limit: int = 12) -> list[UsageHistoryRecord]:
+        """Return past periods and source-specific subtotals in one database snapshot."""
+        total = UsageRecordModel.decision_trace_eval_count + UsageRecordModel.decision_session_eval_count
+        projected = (
+            select(func.sum(MinerMeterModel.traces + MinerMeterModel.sessions))
+            .join(ProjectModel, ProjectModel.id == MinerMeterModel.project_id)
+            .where(ProjectModel.org_id == org_id, MinerMeterModel.period_start == UsageRecordModel.period_start)
+            .correlate(UsageRecordModel)
+            .scalar_subquery()
+        )
+        # A deleted project or another decision source can leave the project
+        # meters short. Read the durable source attribution only in that case.
+        settled = (
+            select(func.count())
+            .select_from(DecisionUsageModel)
+            .where(
+                DecisionUsageModel.org_id == org_id,
+                DecisionUsageModel.period_start == UsageRecordModel.period_start,
+                DecisionUsageModel.status == "settled",
+                DecisionUsageModel.source == "miner",
+            )
+            .correlate(UsageRecordModel)
+            .scalar_subquery()
+        )
+        miner = case((total == 0, 0), (projected == total, total), else_=settled)
         stmt = (
-            select(UsageRecordModel)
+            select(UsageRecordModel, miner)
             .where(UsageRecordModel.org_id == org_id)
             .order_by(UsageRecordModel.period_start.desc())
             .limit(limit)
+            .execution_options(populate_existing=True)
         )
-        rows = (await self._session.execute(stmt)).scalars().all()
-        return [self._to_usage(r) for r in rows]
+        rows = await self._session.execute(stmt)
+        return [UsageHistoryRecord(**self._to_usage(row).model_dump(), miner_events=count) for row, count in rows]
 
     # -- Member count helper --------------------------------------------------
 
@@ -317,9 +435,13 @@ class BillingRepository:
             trace_count=row.trace_count,
             trace_eval_count=row.trace_eval_count,
             session_eval_count=row.session_eval_count,
+            decision_trace_eval_count=row.decision_trace_eval_count,
+            decision_session_eval_count=row.decision_session_eval_count,
             reported_trace_count=row.reported_trace_count,
             reported_trace_eval_count=row.reported_trace_eval_count,
             reported_session_eval_count=row.reported_session_eval_count,
+            reported_decision_trace_eval_count=row.reported_decision_trace_eval_count,
+            reported_decision_session_eval_count=row.reported_decision_session_eval_count,
             billed=row.billed,
             stripe_invoice_id=row.stripe_invoice_id,
             created_at=row.created_at,
