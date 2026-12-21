@@ -40,7 +40,6 @@ class Cell(NamedTuple):
     policy_version: int
     spec: str | None
     provider_revision: str | None
-    adapter: str | None
     stratum: str | None
     loss: str | None
     issue: str | None
@@ -68,7 +67,6 @@ class Cell(NamedTuple):
             and (
                 v.provider_revision is None or (self.spec and self.provider_revision == (v.provider_revision or None))
             )
-            and (v.adapter is None or self.adapter == v.adapter)
             and (
                 population
                 or (
@@ -92,7 +90,6 @@ def _query(where, members: bool):
         T.policy_version,
         A.spec,
         A.provider_revision,
-        A.adapter,
         T.local_evidence["stratum"].astext,
         T.reason,
     ]
@@ -281,10 +278,10 @@ async def filtered(reader):
                 [row.quality, row.n, row.n if row.spec else 0, row.scanned, row.oldest, row.pending]
             )
             if row.spec:
-                key = (row.spec, row.provider_revision, row.adapter, row.policy_version)
+                key = (row.spec, row.provider_revision, row.policy_version)
                 versions[key] += row.n
                 last[key] = max(row.last, last.get(key, ""))
         if versions:
-            labels = sorted(versions, key=lambda k: (last[k], k[0], k[1] or "", k[2], k[3]), reverse=True)
+            labels = sorted(versions, key=lambda k: (last[k], k[0], k[1] or "", k[2]), reverse=True)
             result[at]["versions"] = [[*key, versions[key], last[key]] for key in labels[:65]]
     return result
