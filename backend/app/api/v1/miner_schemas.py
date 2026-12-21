@@ -169,9 +169,7 @@ class Scorer(Contract):
     policy_version: int
     spec: str
     provider_revision: str | None
-    adapter: str
     model: str | None
-    epoch: str | None
     extractor: str | None
     metrics: list[str]
     assessed: int
@@ -354,7 +352,6 @@ class NodeDetail(Contract):
     assessed_at: AwareDatetime | None = None
     model: str | None = None
     provider_revision: str | None = None
-    adapter: str | None = None
     bundle_revision: str | None = None
     policy_revision: int | None = None
     extractor: str | None = None
