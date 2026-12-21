@@ -41,7 +41,6 @@ class ReleaseHistory:
             T.id == A.target_id,
             A.spec == basis.spec,
             A.provider_revision.is_not_distinct_from(basis.provider_revision),
-            A.adapter == basis.adapter,
         ]
         self.same = [*self.scope, *scorer]
         # Keep a narrow indexed seek around the example. Otherwise a hash
@@ -76,7 +75,6 @@ class ReleaseHistory:
             and cell.policy_version == self.match.policy_version
             and cell.spec == self.basis.spec
             and cell.provider_revision == self.basis.provider_revision
-            and cell.adapter == self.basis.adapter
             and cell.issue in (None, str(self.issue))
             and cell.matches(self.reader.view, population=True)
         )
