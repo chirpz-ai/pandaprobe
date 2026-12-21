@@ -79,7 +79,7 @@ class BillingReportRepository:
         ).scalar_one()
         reports = await self.list_for_usage(report.usage_record_id)
         if "events" in report.requests:
-            # Advance all three counters to the same confirmed snapshot. The cumulative
+            # Advance all counters to the same confirmed snapshot. The cumulative
             # event count orders reservations even if workers deliver them out of order.
             charged = (r for r in reports if "events" in r.requests)
             confirmed_counts = {}
