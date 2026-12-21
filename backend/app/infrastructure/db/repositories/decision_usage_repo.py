@@ -11,10 +11,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.billing.entities import Subscription
+from app.core.miner.policy import State
 from app.infrastructure.db.models import (
     DecisionUsageDayModel as Day,
     DecisionUsageModel as Usage,
     MinerMeterModel as Meter,
+    MinerPolicyModel,
     ProjectModel,
     SubscriptionModel,
     UsageRecordModel as Record,
@@ -532,7 +535,38 @@ class DecisionLedger:
         await self.db.flush()
         return counts.total()
 
-    async def check_close(self, org: UUID, period: datetime) -> None:
+    async def amend_period(self, sub: Subscription, end: datetime, *, reset: bool) -> None:
+        """Align outstanding authorizations and project caps with a verified period change."""
+        projects = select(ProjectModel.id).where(ProjectModel.org_id == sub.org_id)
+        await self.db.execute(
+            update(MinerPolicyModel)
+            .where(
+                MinerPolicyModel.project_id.in_(projects),
+                MinerPolicyModel.state == State.LIMITED,
+                MinerPolicyModel.reason == "project_cap",
+                MinerPolicyModel.retry_at == sub.current_period_end,
+            )
+            .values(retry_at=end)
+        )
+        if reset:
+            # All leases were bounded by the original end. A reset supersedes
+            # those authorizations now. Reuse the normal meter-first release.
+            await self.check_close(sub.org_id, sub.current_period_start, superseded_end=sub.current_period_end)
+            return
+        # A scheduled cancellation leaves the same budget open. Never extend
+        # a worker's lease or rewrite the terms of an already settled scan.
+        await self.db.execute(
+            update(Usage)
+            .where(
+                Usage.org_id == sub.org_id,
+                Usage.period_start == sub.current_period_start,
+                Usage.period_end == sub.current_period_end,
+                Usage.status == "reserved",
+            )
+            .values(period_end=end, expires_at=func.least(Usage.expires_at, end))
+        )
+
+    async def check_close(self, org: UUID, period: datetime, *, superseded_end: datetime | None = None) -> None:
         """Refuse to finalize a period with unresolved authorized scans."""
         # Inference holds a SHARE lock on this row only during admission
         # and publication. Wait out their commits, then keep later writers
@@ -540,7 +574,7 @@ class DecisionLedger:
         await self.db.execute(
             select(SubscriptionModel.id).where(SubscriptionModel.org_id == org).with_for_update(key_share=True)
         )
-        cutoff = datetime.now(UTC)
+        cutoff = superseded_end or datetime.now(UTC)
         # All pages belong to the closing transaction. Rolling back after
         # page one would indefinitely block an invoice with >256 old holds.
         while await self.expire(cutoff, org=org, period=period):
