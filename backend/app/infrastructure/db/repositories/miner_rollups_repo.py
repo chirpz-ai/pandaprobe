@@ -17,7 +17,7 @@ from app.infrastructure.db.models import (
 )
 
 HOUR = timedelta(hours=1)
-FORMAT = 9
+FORMAT = 10
 
 
 def empty():
@@ -155,7 +155,7 @@ async def summarize(db, where, *, stats_only=False):
         # Group scorer identities separately so individual templates and
         # provider revisions never multiply the main overview dimensions.
         last = func.max(T.source_at)
-        dimensions = [A.spec, A.provider_revision, A.adapter, T.policy_version]
+        dimensions = [A.spec, A.provider_revision, T.policy_version]
         ordinal = func.row_number().over(partition_by=hour, order_by=[last.desc(), *dimensions])
         versions = (
             select(
@@ -169,7 +169,7 @@ async def summarize(db, where, *, stats_only=False):
         )
         for row in await db.execute(select(versions).where(versions.c.ord <= 65)):
             result[row.bucket]["versions"].append(
-                [row.spec, row.provider_revision, row.adapter, row.policy_version, row.n, row.seen.isoformat()]
+                [row.spec, row.provider_revision, row.policy_version, row.n, row.seen.isoformat()]
             )
     return result
 
@@ -184,14 +184,14 @@ async def _scorers(reader, data):
         stamps = values.get("versions", [])
         overflow |= len(stamps) > 64
         day = at.astimezone(UTC).date().isoformat()
-        for spec, provider, adapter, policy, n, seen in stamps:
-            key = (spec, provider, adapter, policy)
+        for spec, provider, policy, n, seen in stamps:
+            key = (spec, provider, policy)
             totals[key] += n
             last[key] = max(last.get(key, ""), seen)
             days[day].add(key)
     if not totals:
         return [], {}, False
-    keys = sorted(totals, key=lambda k: (last[k], k[0], k[1] or "", k[2], k[3]), reverse=True)[:64]
+    keys = sorted(totals, key=lambda k: (last[k], k[0], k[1] or "", k[2]), reverse=True)[:64]
     overflow |= len(totals) > 64
     specs = dict(
         (
@@ -207,10 +207,8 @@ async def _scorers(reader, data):
             dict(
                 spec=key[0],
                 provider_revision=key[1],
-                adapter=key[2],
-                policy_version=key[3],
+                policy_version=key[2],
                 model=specs.get(key[0], {}).get("model"),
-                epoch=specs.get(key[0], {}).get("epoch"),
                 extractor=specs.get(key[0], {}).get("extractor"),
                 assessed=totals[key],
                 metrics=[recipe["metric_name"] for recipe in specs.get(key[0], {}).get("recipes", [])],
