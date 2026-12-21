@@ -68,7 +68,6 @@ class Observation(Contract):
     deployment: dict[str, str]
     issues: list[dict]
     operations: list[str]
-    adapter: str
     tool_match: Probability | None
     source_policy: dict
     observation_id: int
