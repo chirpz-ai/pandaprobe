@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from app.infrastructure.db.models import (
     UsageRecordModel,
 )
 from app.registry.constants import SubscriptionPlan, SubscriptionStatus
+from app.registry.exceptions import ConflictError
 
 
 class BillingRepository:
@@ -55,9 +56,11 @@ class BillingRepository:
         await self._session.flush()
         return self._to_subscription(row)
 
-    async def get_subscription_by_org(self, org_id: UUID) -> Subscription | None:
+    async def get_subscription_by_org(self, org_id: UUID, *, lock: bool = False) -> Subscription | None:
         """Fetch the subscription for an organization."""
         stmt = select(SubscriptionModel).where(SubscriptionModel.org_id == org_id)
+        if lock:
+            stmt = stmt.with_for_update(key_share=True)
         row = (await self._session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
         return self._to_subscription(row) if row else None
 
@@ -156,21 +159,76 @@ class BillingRepository:
         return list(rows)
 
     async def advance_period(self, org_id: UUID, new_start: datetime, new_end: datetime) -> None:
-        """Move forward only: delayed webhooks must not rewind a subscription."""
+        """Open a non-overlapping period and its usage row in the same transaction.
+
+        Both boundaries moving forward is insufficient: the new start could
+        still fall inside the previous period. An exact replay is safe.
+        """
+        if new_start >= new_end:
+            raise ConflictError("Invalid subscription period. Reconciliation required.")
+        # A usage sync may already have opened this exact interval. Never
+        # reuse a closed row or advance across a different recorded start.
+        conflict = select(UsageRecordModel.id).where(
+            UsageRecordModel.org_id == org_id,
+            UsageRecordModel.period_start >= new_start,
+            UsageRecordModel.period_start < new_end,
+            or_(UsageRecordModel.period_start != new_start, UsageRecordModel.billed.is_(True)),
+        )
         stmt = (
             update(SubscriptionModel)
             .where(
                 SubscriptionModel.org_id == org_id,
-                SubscriptionModel.current_period_start <= new_start,
-                SubscriptionModel.current_period_end <= new_end,
+                ~conflict.exists(),
+                or_(
+                    SubscriptionModel.current_period_end <= new_start,
+                    and_(
+                        SubscriptionModel.current_period_start == new_start,
+                        SubscriptionModel.current_period_end == new_end,
+                    ),
+                ),
             )
             .values(
                 current_period_start=new_start,
                 current_period_end=new_end,
                 updated_at=datetime.now(timezone.utc),
             )
+            .returning(SubscriptionModel.id)
         )
-        await self._session.execute(stmt)
+        if await self._session.scalar(stmt) is None:
+            raise ConflictError("Subscription period overlaps existing usage. Reconciliation required.")
+        # A customer may send no traffic between subscription updates. A
+        # delayed payment still needs an exact record for that idle period.
+        await self.get_or_create_usage_record(org_id, new_start, new_end)
+
+    async def resize_open_period(self, sub: Subscription, end: datetime) -> None:
+        """Amend exactly the locked, unbilled period without replacing its counters or reports."""
+        start = sub.current_period_start
+        if end <= start:
+            raise ConflictError("Invalid subscription period.")
+        if end > sub.current_period_end and await self._session.scalar(
+            select(UsageRecordModel.id)
+            .where(
+                UsageRecordModel.org_id == sub.org_id,
+                UsageRecordModel.period_start > start,
+                UsageRecordModel.period_start < end,
+            )
+            .limit(1)
+        ):
+            raise ConflictError("The amended subscription would overlap another usage period.")
+        changed = await self._session.scalar(
+            update(UsageRecordModel)
+            .where(
+                UsageRecordModel.org_id == sub.org_id,
+                UsageRecordModel.period_start == start,
+                UsageRecordModel.period_end == sub.current_period_end,
+                UsageRecordModel.billed.is_(False),
+            )
+            .values(period_end=end)
+            .returning(UsageRecordModel.id)
+        )
+        if changed is None:
+            raise ConflictError("The current usage period is missing, closed or has changed.")
+        await self.update_subscription(sub.org_id, current_period_end=end)
 
     # -- Usage records --------------------------------------------------------
 
@@ -223,11 +281,29 @@ class BillingRepository:
     async def get_or_create_usage_record(
         self, org_id: UUID, period_start: datetime, period_end: datetime
     ) -> UsageRecord:
-        """Get the current usage record or create one if it doesn't exist."""
+        """Open a window once, even when the usage sync wins the insert race."""
+        stmt = (
+            pg_insert(UsageRecordModel)
+            .values(org_id=org_id, period_start=period_start, period_end=period_end)
+            .on_conflict_do_nothing(constraint="uq_usage_record_org_period")
+            .returning(UsageRecordModel)
+        )
+        row = await self._session.scalar(stmt)
+        if row is not None:
+            return self._to_usage(row)
         existing = await self.get_current_usage_record(org_id, period_start)
-        if existing:
-            return existing
-        return await self.create_usage_record(org_id, period_start, period_end)
+        if existing is None or existing.period_end != period_end:
+            raise ConflictError("Subscription period does not match usage history. Reconciliation required.")
+        return existing
+
+    async def invoice_already_billed(self, org_id: UUID, invoice_id: str) -> bool:
+        """Recognize a late failure for an invoice already confirmed paid."""
+        paid = select(UsageRecordModel.id).where(
+            UsageRecordModel.org_id == org_id,
+            UsageRecordModel.stripe_invoice_id == invoice_id,
+            UsageRecordModel.billed.is_(True),
+        )
+        return bool(await self._session.scalar(select(paid.exists())))
 
     async def get_unbilled_usage_records(self, org_id: UUID) -> list[UsageRecord]:
         """Return all un-billed usage records for an org."""
