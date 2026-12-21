@@ -84,7 +84,7 @@ class ApprovedCalibration(Calibration):
     """Operator-reviewed curve restricted to the measured population and model.
 
     A missing provider revision matches only responses without a revision.
-    Bundle hashes bind the model, extractor, epoch and ordered questions.
+    Bundle hashes bind the model, extractor and ordered questions.
     """
 
     project_id: UUID
