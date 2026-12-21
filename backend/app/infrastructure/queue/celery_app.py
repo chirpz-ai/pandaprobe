@@ -49,6 +49,7 @@ celery.conf.update(
 )
 
 celery.conf.beat_schedule = {
+    "reconcile-miner": {"task": "reconcile_miner", "schedule": 300.0},
     "check-eval-monitors": {
         "task": "check_eval_monitors",
         "schedule": 300.0,
