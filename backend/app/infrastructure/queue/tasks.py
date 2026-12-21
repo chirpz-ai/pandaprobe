@@ -1103,26 +1103,34 @@ def reset_single_hobby_org(self: Any, org_id_str: str) -> dict[str, str]:
 
 
 async def _reset_single_hobby_org(org_id_str: str) -> dict[str, str]:
-    from datetime import timedelta
+    from datetime import datetime, timedelta, timezone
     from uuid import UUID
 
     import redis.asyncio as aioredis
 
     from app.infrastructure.db.repositories.billing_repo import BillingRepository
+    from app.registry.constants import SubscriptionPlan, SubscriptionStatus
     from app.services.usage_service import UsageService
 
     org_id = UUID(org_id_str)
     async with _worker_session() as session:
         billing_repo = BillingRepository(session)
-        sub = await billing_repo.get_subscription_by_org(org_id)
+        sub = await billing_repo.get_subscription_by_org(org_id, lock=True)
         if sub is None:
             return {"org_id": org_id_str, "status": "no_subscription"}
+        # The customer may have upgraded or another task may have already
+        # advanced the period since the dispatcher selected this organization.
+        if (
+            sub.plan != SubscriptionPlan.HOBBY
+            or sub.status != SubscriptionStatus.ACTIVE
+            or sub.current_period_end > datetime.now(timezone.utc)
+        ):
+            return {"org_id": org_id_str, "status": "skipped"}
 
         new_start = sub.current_period_end
         new_end = new_start + timedelta(days=30)
 
         await billing_repo.advance_period(org_id, new_start, new_end)
-        await billing_repo.create_usage_record(org_id, new_start, new_end)
         await session.commit()
 
         redis_client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
