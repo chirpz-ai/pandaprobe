@@ -56,6 +56,11 @@ class UserRepository:
         row = await self._session.get(UserModel, user_id)
         return self._to_entity(row) if row else None
 
+    async def get_user_by_external_id(self, external_id: str) -> User | None:
+        """Resolve a returning principal without taking a write lock on every dashboard request."""
+        row = await self._session.scalar(select(UserModel).where(UserModel.external_id == external_id))
+        return self._to_entity(row) if row else None
+
     async def get_user_by_email(self, email: str) -> User | None:
         """Fetch a user by email address (case-insensitive)."""
         stmt = select(UserModel).where(func.lower(UserModel.email) == email.lower())
