@@ -42,7 +42,6 @@ class View(Contract):
     spec: str | None = Field(default=None, max_length=64)
     policy_version: int | None = Field(default=None, ge=1, le=2**31 - 1)
     provider_revision: str | None = Field(default=None, max_length=128)
-    adapter: str | None = Field(default=None, max_length=96)
     workflow: str | None = Field(default=None, max_length=512)
     selection: UUID | None = None
 
@@ -62,7 +61,6 @@ class View(Contract):
                 self.selection,
                 self.policy_version,
                 self.provider_revision,
-                self.adapter,
             )
         )
 
