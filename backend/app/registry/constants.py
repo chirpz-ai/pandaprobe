@@ -178,6 +178,8 @@ class UsageCategory(StrEnum):
     TRACES = "traces"
     TRACE_EVALS = "trace_evals"
     SESSION_EVALS = "session_evals"
+    DECISION_TRACE_EVALS = "decision_trace_evals"
+    DECISION_SESSION_EVALS = "decision_session_evals"
 
 
 # Prefix prepended to every generated API key.
