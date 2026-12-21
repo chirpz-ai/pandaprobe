@@ -124,11 +124,16 @@ class IdentityRepository:
 
     async def delete_membership(self, user_id: UUID, org_id: UUID) -> None:
         """Remove a user from an organization."""
-        stmt = delete(MembershipModel).where(
-            MembershipModel.user_id == user_id,
-            MembershipModel.org_id == org_id,
+        from app.infrastructure.db.repositories.miner_repo import release_assignments
+
+        member = await self._session.scalar(
+            select(MembershipModel.id)
+            .where(MembershipModel.user_id == user_id, MembershipModel.org_id == org_id)
+            .with_for_update()
         )
-        await self._session.execute(stmt)
+        if member:
+            await release_assignments(self._session, org_id, member)
+            await self._session.execute(delete(MembershipModel).where(MembershipModel.id == member))
 
     # -- API Keys -------------------------------------------------------------
 
