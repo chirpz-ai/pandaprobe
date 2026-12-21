@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity.entities import Project
 from app.infrastructure.db.models import ProjectModel
+from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
 from app.registry.exceptions import ConflictError
 
 
@@ -93,6 +94,10 @@ class ProjectRepository:
         if row:
             await self._session.delete(row)
             await self._session.flush()
+            # The project cascade fences admission and removes its meter.
+            # Minimal settlement history belongs to the organization and
+            # survives. A request still in flight can no longer be published.
+            await DecisionLedger(self._session).release_deleted_project(project_id)
 
     async def list_projects(self, org_id: UUID) -> list[Project]:
         """Return all projects for an organization."""
