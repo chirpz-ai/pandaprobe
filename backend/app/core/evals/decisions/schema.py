@@ -92,7 +92,6 @@ class DecisionResponse(Contract):
     answers: dict[str, Answer]
     model: str
     model_revision: str | None = None
-    adapter: str
     input_tokens: int = Field(gt=0, strict=True)
     price_revision: str
     cost_nano_usd: int = Field(gt=0)
@@ -117,7 +116,6 @@ class Bundle(Contract):
     recipes: tuple[Recipe, ...] = Field(min_length=1)
     extractor: str
     model: str
-    epoch: str
 
     @property
     def questions(self) -> dict[str, TypedQuestion]:
