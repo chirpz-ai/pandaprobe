@@ -848,7 +848,6 @@ class MinerAssessmentModel(Base):
     slots: Mapped[list[float]] = mapped_column(ARRAY(REAL))
     tool_match: Mapped[float | None] = mapped_column(REAL)
     provider_revision: Mapped[str | None] = mapped_column(String(128))
-    adapter: Mapped[str] = mapped_column(String(96))
     input_tokens: Mapped[int]
     policy_version: Mapped[int]
     assessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
