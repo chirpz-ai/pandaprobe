@@ -4,16 +4,19 @@ Each task runs inside the worker process.  Because Celery workers are
 synchronous by default, we use ``asyncio.run()`` to bridge into the
 async SQLAlchemy session.
 
-Two task families:
+Primary task families:
 - **process_trace** -- persist an ingested trace to PostgreSQL.
 - **execute_eval_run** -- run metrics against a batch of traces and
   persist trace scores.
+- **reconcile_miner** -- repair bounded accounting and rollup batches.
 
 **Why NullPool?**  Each ``asyncio.run()`` call creates a new event loop.
 A pooled engine holds connections bound to the previous loop, causing
 ``"attached to a different loop"`` errors on the next task.  ``NullPool``
 creates a fresh connection per session and discards it immediately,
-avoiding cross-loop contamination.
+avoiding cross-loop contamination. Prefork and solo workers can reuse a
+separate loop and one connection for consecutive trace writes. See
+``trace_writer.py`` for its lifecycle.
 """
 
 import asyncio
@@ -26,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.infrastructure.queue.celery_app import celery
+from app.infrastructure.queue.trace_writer import write_trace
 from app.logging import logger
 from app.registry.exceptions import QuotaExceededError
 from app.registry.settings import settings
@@ -104,30 +108,14 @@ def process_trace(self: Any, payload: dict[str, Any]) -> dict[str, str]:
         A dict with ``trace_id`` and ``status`` for result inspection.
     """
     try:
-        return asyncio.run(_persist_trace(payload))
+        return write_trace(payload, _worker_session_factory)
     except SoftTimeLimitExceeded:
         # Retrying a timeout just burns the limit again (max_retries + 1 times).
         logger.error("process_trace_timeout", trace_id=payload.get("trace_id"))
         raise
     except Exception as exc:
-        logger.error("process_trace_failed", error=str(exc), trace_id=payload.get("trace_id"))
+        logger.error("process_trace_failed", error=type(exc).__name__, trace_id=payload.get("trace_id"))
         raise self.retry(exc=exc)
-
-
-async def _persist_trace(payload: dict[str, Any]) -> dict[str, str]:
-    """Async helper that opens a DB session and saves the trace."""
-    from app.core.traces.entities import Trace
-    from app.infrastructure.db.repositories.trace_repo import TraceRepository
-
-    trace = Trace.model_validate(payload)
-
-    async with _worker_session() as session:
-        repo = TraceRepository(session)
-        await repo.upsert_trace(trace)
-        await session.commit()
-
-    logger.info("trace_persisted", trace_id=str(trace.trace_id))
-    return {"trace_id": str(trace.trace_id), "status": "persisted"}
 
 
 # ---------------------------------------------------------------------------
@@ -457,7 +445,7 @@ async def _process_single_monitor(monitor_id: str, project_id: str) -> dict[str,
         redis_client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
         try:
             usage_svc = UsageService(redis_client, session)
-            await usage_svc.check_and_increment(project.org_id, category, count=billable_units)
+            await usage_svc.check_and_increment(project.org_id, category, count=billable_units, project_id=pid)
             try:
                 now = datetime.now(timezone.utc)
                 await eval_repo.advance_monitor(
@@ -467,7 +455,7 @@ async def _process_single_monitor(monitor_id: str, project_id: str) -> dict[str,
                 )
                 await session.commit()
             except Exception:
-                await usage_svc.rollback_increment(project.org_id, category, count=billable_units)
+                await usage_svc.rollback_increment(project.org_id, category, count=billable_units, project_id=pid)
                 raise
         finally:
             await redis_client.aclose()
@@ -1250,3 +1238,20 @@ def sync_new_user_to_crm(email: str) -> dict[str, str]:
 
     svc.sync_contact(email=email)
     return {"status": "synced", "email": email}
+
+
+@celery.task(name="reconcile_miner", ignore_result=True)
+def reconcile_miner() -> None:
+    """Bounded repair only. Inference never runs on an ingestion or evaluation worker."""
+    asyncio.run(_reconcile_miner())
+
+
+async def _reconcile_miner() -> None:
+    from app.infrastructure.db.repositories.miner_maintenance_repo import reconcile_meters, repair_rollups
+
+    async with _dispatch_once("miner_reconcile") as active:
+        if active:
+            async with _worker_session() as session:
+                await reconcile_meters(session)
+                await session.commit()
+            await repair_rollups(_worker_session_factory)
