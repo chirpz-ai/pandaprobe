@@ -167,7 +167,6 @@ def project_evidence(
     policy: Policy,
     *,
     model: str,
-    epoch: str,
     secret: str,
     oversized: bool = False,
     trace_budget: int = 4000,
@@ -491,7 +490,6 @@ def project_evidence(
         fields,
         names,
         model=model,
-        epoch=epoch,
         budget=trace_budget if kind == "trace" else session_budget,
         missing=missing,
     )
