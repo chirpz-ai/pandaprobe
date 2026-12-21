@@ -195,14 +195,12 @@ class MinerViews:
             clauses.append(T.workflow == v.workflow)
         if v.policy_version is not None:
             clauses.append(T.policy_version == v.policy_version)
-        if v.spec is not None or v.provider_revision is not None or v.adapter is not None:
+        if v.spec is not None or v.provider_revision is not None:
             conditions = [A.project_id == self.project, A.target_id == T.id, A.id == T.current_id]
             if v.spec is not None:
                 conditions.append(A.spec == v.spec)
             if v.provider_revision is not None:
                 conditions.append(A.provider_revision == (v.provider_revision or None))
-            if v.adapter is not None:
-                conditions.append(A.adapter == v.adapter)
             clauses.append(select(A.id).correlate(T).where(*conditions).exists())
         if self.polygon:
             clauses.append(polygon_filter(self.polygon))
