@@ -1,14 +1,8 @@
-"""Universal LLM engine powered by LiteLLM.
-
-A single ``LLMEngine`` class handles all LLM calls across every
-supported provider.  Callers simply pass a model string (e.g.
-``"openai/gpt-4o-mini"`` or ``"anthropic/claude-3-5-sonnet-20241022"``)
-and the engine routes the request via LiteLLM, validates credentials,
-and parses the structured response.
-"""
+"""Shared engine for structured generation, embeddings and decision evaluations."""
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -19,8 +13,9 @@ from typing import TypeVar
 import litellm
 from pydantic import BaseModel
 
+from app.core.evals.decisions.schema import Bundle, DecisionResponse
+from app.infrastructure.llm import decisions
 from app.infrastructure.llm.providers import (
-    PROVIDERS,
     check_provider_credentials,
     provider_key_from_model,
     resolve_model_string,
@@ -49,13 +44,7 @@ class ProviderNotConfiguredError(PandaProbeError):
 
 
 class LLMEngine:
-    """Universal LLM gateway for evaluation metrics.
-
-    Uses LiteLLM under the hood so that any supported provider can be
-    called with a single interface.  Credentials are read from the
-    application settings (environment variables) and injected into
-    LiteLLM at call time.
-    """
+    """Route chat, embedding and decision requests through LiteLLM."""
 
     def __init__(self) -> None:
         """Initialise the engine and push credentials into the environment.
@@ -92,13 +81,32 @@ class LLMEngine:
 
         return get_available_providers()
 
+    async def decide(self, state: str, bundle: Bundle) -> DecisionResponse:
+        """Ask all applicable questions in one call. Miner owns retries and admission."""
+        model = resolve_model_string(bundle.model)
+        decisions.check_configuration(model)
+        try:
+            async with asyncio.timeout(settings.MINER_TIMEOUT_SECONDS):
+                response = await litellm.asystemone(
+                    model=model,
+                    state=state,
+                    questions=decisions.provider_questions(bundle),
+                    api_key=settings.GEMINI_API_KEY,
+                    timeout=settings.MINER_TIMEOUT_SECONDS,
+                    num_retries=0,
+                    caching=False,
+                    **{"no-log": True},
+                )
+        except Exception as exc:
+            raise decisions.provider_error(exc) from None
+        return decisions.normalize_provider_response(bundle, response.model_dump(exclude_none=True))
+
     async def generate_structured(
         self,
         prompt: str,
         response_schema: type[T],
         *,
         model: str | None = None,
-        temperature: float | None = None,
     ) -> T:
         """Send a prompt and parse the response into a Pydantic model.
 
@@ -107,8 +115,6 @@ class LLMEngine:
             response_schema: Pydantic model class for the expected response.
             model: LiteLLM model string (e.g. ``"openai/gpt-4o-mini"``).
                    Defaults to ``settings.EVAL_LLM_MODEL``.
-            temperature: Sampling temperature. Defaults to
-                   ``settings.EVAL_LLM_TEMPERATURE``.
 
         Returns:
             An instance of *response_schema* parsed from the LLM output.
@@ -118,7 +124,6 @@ class LLMEngine:
             LLMEngineError: On API or parsing failure after retries.
         """
         resolved_model = resolve_model_string(model or settings.EVAL_LLM_MODEL)
-        temp = temperature if temperature is not None else settings.EVAL_LLM_TEMPERATURE
 
         # Validate credentials before calling.
         provider_key = provider_key_from_model(resolved_model)
@@ -131,7 +136,7 @@ class LLMEngine:
 
         for attempt in range(1, MAX_RETRIES + 1):
             try:
-                return await self._call(resolved_model, prompt, response_schema, temp)
+                return await self._call(resolved_model, prompt, response_schema)
             except (ProviderNotConfiguredError, LLMEngineError):
                 raise
             except Exception as exc:
@@ -145,7 +150,6 @@ class LLMEngine:
         model: str,
         prompt: str,
         response_schema: type[T],
-        temperature: float,
     ) -> T:
         """Make the actual LiteLLM call and parse the response."""
         messages = [
@@ -167,7 +171,6 @@ class LLMEngine:
             response = await litellm.acompletion(
                 model=model,
                 messages=messages,
-                temperature=temperature,
                 response_format=response_format,
             )
             raw = response.choices[0].message.content or ""
@@ -175,11 +178,7 @@ class LLMEngine:
         except Exception:
             # Fallback: try without structured output (some models/providers
             # don't support json_schema mode).
-            response = await litellm.acompletion(
-                model=model,
-                messages=messages,
-                temperature=temperature,
-            )
+            response = await litellm.acompletion(model=model, messages=messages)
             raw = response.choices[0].message.content or ""
             return self._parse_response(raw, response_schema)
 
