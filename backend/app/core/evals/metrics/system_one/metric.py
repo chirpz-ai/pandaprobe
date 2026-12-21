@@ -109,7 +109,6 @@ def compile_projection(
     names: tuple[str, ...],
     *,
     model: str,
-    epoch: str,
     budget: int,
     missing: dict[str, str] | None = None,
 ) -> Projection:
@@ -173,5 +172,5 @@ def compile_projection(
         selected = keys
         state, estimated = shared, cost
     if recipes:
-        bundle = Bundle(recipes=tuple(recipes), extractor=extractor, model=model, epoch=epoch)
+        bundle = Bundle(recipes=tuple(recipes), extractor=extractor, model=model)
     return Projection(bundle, state, skipped, estimated, match)
