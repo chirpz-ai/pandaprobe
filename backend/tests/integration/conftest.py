@@ -8,7 +8,7 @@ The test stack mirrors dev/prod as closely as possible:
   logic, etc.) without a separate worker process.
 
 ``nest_asyncio`` patches the event loop to be re-entrant so that the
-Celery task's ``asyncio.run(_persist_trace(...))`` works inside the
+Celery task's ``asyncio.run(persist_trace(...))`` works inside the
 already-running pytest-asyncio event loop.  The task opens its **own**
 DB session (just like a real worker would) and commits independently.
 Subsequent GET requests see that committed data thanks to PostgreSQL's
@@ -111,7 +111,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     # Remove all data while preserving the schema.
     await session.execute(
         text(
-            "TRUNCATE eval_monitors, session_scores, trace_scores, eval_runs, spans, traces, api_keys, memberships, users, projects, subscriptions, usage_records, organizations CASCADE"
+            "TRUNCATE miner_dispatch_changes, eval_monitors, session_scores, trace_scores, eval_runs, spans, traces, api_keys, memberships, users, projects, subscriptions, usage_records, organizations CASCADE"
         )
     )
     await session.commit()
