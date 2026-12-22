@@ -330,7 +330,7 @@ async def test_conversation_judges_run_through_session_api_without_trace_signals
     monkeypatch.setattr("app.infrastructure.llm.engine.LLMEngine.embed_texts", embeddings)
     calls = []
 
-    async def mock_completion(*, model, messages, temperature, response_format):
+    async def mock_completion(*, model, messages, response_format):
         schema = response_format["json_schema"]["name"]
         prompt = messages[-1]["content"]
         calls.append((model, schema, prompt))
