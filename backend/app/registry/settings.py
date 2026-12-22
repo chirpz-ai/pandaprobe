@@ -161,6 +161,7 @@ class Settings(BaseSettings):
     # Stable worker secret for project-scoped evidence and scan fingerprints.
     MINER_DIGEST_KEY: str = Field(default="", repr=False)
     MINER_WORKER_CONCURRENCY: int = Field(default=16, ge=1, le=128)
+    MINER_WORKER_STALL_GRACE_SECONDS: int = Field(default=300, ge=1)
     MINER_EVIDENCE_BATCH_BYTES: int = Field(default=32 * 1024 * 1024, ge=11 * 1024 * 1024, le=256 * 1024 * 1024)
     MINER_LEASE_SECONDS: int = Field(default=120, ge=5, le=900)
     MINER_CORRECTION_SECONDS: int = Field(default=86400, ge=0)
