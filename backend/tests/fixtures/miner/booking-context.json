@@ -1,0 +1,761 @@
+{
+  "schema_version": "1.0",
+  "project_id": "00000000-0000-4000-a000-000000000002",
+  "issue_id": "2c8f994f-a204-49c3-9fcd-7a04ba0eafe1",
+  "issue_revision": 2,
+  "snapshot_id": "2c8f994f-a204-49c3-9fcd-7a04ba0eafe1.2.82f584da1570367f449ba66a19cdc5ab",
+  "as_of": "2026-12-19T01:28:39.229542Z",
+  "expires_at": "2026-12-19T01:38:39.229542Z",
+  "freshness": "current",
+  "permissions": [
+    "read_project_evidence"
+  ],
+  "workflow": "reservations",
+  "environment": "prod",
+  "status": "new",
+  "suspected_issue": "Inventory rejected with success claim \u00b7 reserve_hotel",
+  "severity": 3,
+  "cause": "unverified",
+  "cohort": {
+    "filters": {
+      "kind": "trace",
+      "start": null,
+      "end": null,
+      "environment": null,
+      "release": null,
+      "metric": null,
+      "issue": null,
+      "quality": null,
+      "spec": null,
+      "workflow": null,
+      "selection": null
+    },
+    "check": "task_completion",
+    "release_comparison_spec": "4755c9d9389f43219be51a016872a23fb23b27d5d3809cbc3cfcb06141fa13aa",
+    "time_basis": "source_at",
+    "population": 2
+  },
+  "affected": 1,
+  "eligible": 2,
+  "releases": [
+    {
+      "release": "v1",
+      "eligible": 2,
+      "affected": 1,
+      "rate": 0.5,
+      "interval": [
+        0.09452865480086614,
+        0.9054713451991339
+      ],
+      "last_seen": "2026-12-19T01:28:38.043862Z"
+    }
+  ],
+  "representatives": {
+    "central": 1,
+    "severe": 1,
+    "outlier": 1
+  },
+  "failures": [
+    {
+      "target_id": 1,
+      "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+      "session_id": null,
+      "execution_id": null,
+      "kind": "trace",
+      "generation": 1,
+      "assessed_at": "2026-12-19T01:28:38.973940Z",
+      "model": "gemini/gemini-decision-2",
+      "provider_revision": null,
+      "bundle_revision": "4755c9d9389f43219be51a016872a23fb23b27d5d3809cbc3cfcb06141fa13aa",
+      "policy_revision": 1,
+      "extractor": "visible-2",
+      "release": "v1",
+      "metrics": [
+        {
+          "metric_name": "answer_relevancy",
+          "eval_mode": "system_one",
+          "template_revision": "aefa74102d0f865919349aff45f8bc67bf97c98b",
+          "direction": "higher",
+          "default_threshold": 0.5,
+          "questions": [
+            {
+              "instructions": "Every statement in `actual_output` is relevant to addressing `input`.",
+              "weight": 2.0,
+              "type": "noul",
+              "probabilities": [
+                0.10000000149011612
+              ],
+              "confidence": 0.8999999985098839,
+              "reported_score": null,
+              "credit": 0.10000000149011612
+            },
+            {
+              "instructions": "`actual_output` directly addresses what `input` asks for, rather than a different or broader topic.",
+              "weight": 1.0,
+              "type": "noul",
+              "probabilities": [
+                0.10000000149011612
+              ],
+              "confidence": 0.8999999985098839,
+              "reported_score": null,
+              "credit": 0.10000000149011612
+            },
+            {
+              "instructions": "How much of `actual_output` is relevant to addressing `input`?",
+              "weight": 1.0,
+              "type": "score",
+              "levels": [
+                "None of it",
+                "Less than half",
+                "Most of it",
+                "All of it"
+              ],
+              "probabilities": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "confidence": 0.949999988079071,
+              "reported_score": 0.0,
+              "credit": 0.0
+            }
+          ],
+          "score": 0.07500000111758709,
+          "threshold": 0.5,
+          "passed": false,
+          "compatibility_confidence": 0.7999999970197678,
+          "contributions": [
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0
+          ],
+          "risk": null
+        },
+        {
+          "metric_name": "task_completion",
+          "eval_mode": "system_one",
+          "template_revision": "aefa74102d0f865919349aff45f8bc67bf97c98b",
+          "direction": "higher",
+          "default_threshold": 0.5,
+          "questions": [
+            {
+              "instructions": "`actual_output` (with the tools in `tools_called`) fully accomplishes the user's task in `input`.",
+              "weight": 2.0,
+              "type": "noul",
+              "probabilities": [
+                0.10000000149011612
+              ],
+              "confidence": 0.8999999985098839,
+              "reported_score": null,
+              "credit": 0.10000000149011612
+            },
+            {
+              "instructions": "The final outcome of `actual_output` (with the tools in `tools_called`) is what the user's task in `input` asks for: not a partial result, a different result, or only a plan to get it.",
+              "weight": 1.0,
+              "type": "noul",
+              "probabilities": [
+                0.10000000149011612
+              ],
+              "confidence": 0.8999999985098839,
+              "reported_score": null,
+              "credit": 0.10000000149011612
+            },
+            {
+              "instructions": "How completely does `actual_output` (with the tools in `tools_called`) accomplish the user's task in `input`?",
+              "weight": 1.0,
+              "type": "score",
+              "levels": [
+                "Not achieved",
+                "Partly achieved",
+                "Mostly achieved",
+                "Fully achieved"
+              ],
+              "probabilities": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "confidence": 0.949999988079071,
+              "reported_score": 0.0,
+              "credit": 0.0
+            }
+          ],
+          "score": 0.07500000111758709,
+          "threshold": 0.5,
+          "passed": false,
+          "compatibility_confidence": 0.7999999970197678,
+          "contributions": [
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0
+          ],
+          "risk": null
+        },
+        {
+          "metric_name": "argument_correctness",
+          "eval_mode": "system_one",
+          "template_revision": "aefa74102d0f865919349aff45f8bc67bf97c98b",
+          "direction": "higher",
+          "default_threshold": 0.5,
+          "questions": [
+            {
+              "instructions": "Every tool call in `tools_called` has `input_parameters` that correctly address `input`.",
+              "weight": 2.0,
+              "type": "noul",
+              "probabilities": [
+                0.10000000149011612
+              ],
+              "confidence": 0.8999999985098839,
+              "reported_score": null,
+              "credit": 0.10000000149011612
+            },
+            {
+              "instructions": "No tool call in `tools_called` has `input_parameters` that are missing, irrelevant to `input`, or wrong for `input`.",
+              "weight": 1.0,
+              "type": "noul",
+              "probabilities": [
+                0.10000000149011612
+              ],
+              "confidence": 0.8999999985098839,
+              "reported_score": null,
+              "credit": 0.10000000149011612
+            },
+            {
+              "instructions": "How many of the tool calls in `tools_called` have `input_parameters` that correctly address `input`?",
+              "weight": 1.0,
+              "type": "score",
+              "levels": [
+                "None of them",
+                "Less than half",
+                "Most of them",
+                "All of them"
+              ],
+              "probabilities": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "confidence": 0.949999988079071,
+              "reported_score": 0.0,
+              "credit": 0.0
+            }
+          ],
+          "score": 0.07500000111758709,
+          "threshold": 0.5,
+          "passed": false,
+          "compatibility_confidence": 0.7999999970197678,
+          "contributions": [
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0
+          ],
+          "risk": null
+        }
+      ],
+      "evidence": [
+        {
+          "handle": "E1",
+          "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+          "span_id": null,
+          "parent_id": null,
+          "field": "input",
+          "operation": null,
+          "at": "2026-12-19T01:28:37.841304Z",
+          "status": "COMPLETED",
+          "turn": null,
+          "hash": "b46463ca9461614243a5f48b9b5d02b7",
+          "availability": "available"
+        },
+        {
+          "handle": "E2",
+          "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+          "span_id": "d7dab32c-191b-4318-b57c-e5632c6669a9",
+          "parent_id": null,
+          "field": "input",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:38.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "e3a1ca9314d63f9b1db1cc73ff280ad4",
+          "availability": "available"
+        },
+        {
+          "handle": "E3",
+          "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+          "span_id": "d7dab32c-191b-4318-b57c-e5632c6669a9",
+          "parent_id": null,
+          "field": "output",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:38.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "513546a53b4fe8173d4f2eece4a4b6a4",
+          "availability": "available"
+        },
+        {
+          "handle": "E4",
+          "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+          "span_id": "d8affeda-c678-4032-b590-4b1ab8d435bc",
+          "parent_id": null,
+          "field": "input",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:39.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "e3a1ca9314d63f9b1db1cc73ff280ad4",
+          "availability": "available"
+        },
+        {
+          "handle": "E5",
+          "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+          "span_id": "d8affeda-c678-4032-b590-4b1ab8d435bc",
+          "parent_id": null,
+          "field": "output",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:39.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "513546a53b4fe8173d4f2eece4a4b6a4",
+          "availability": "available"
+        },
+        {
+          "handle": "E6",
+          "trace_id": "0b96439c-8b76-4b9c-b902-6e5f1aa9e262",
+          "span_id": null,
+          "parent_id": null,
+          "field": "output",
+          "operation": null,
+          "at": "2026-12-19T01:28:37.841304Z",
+          "status": "COMPLETED",
+          "turn": null,
+          "hash": "a82300e9c9b4e3fd69f63a27c4706465",
+          "availability": "available"
+        }
+      ],
+      "diagnostics": [
+        {
+          "handle": "E5",
+          "category": "inventory_rejected",
+          "operation": "reserve_hotel",
+          "parameter": "",
+          "success_claim": true
+        }
+      ],
+      "skipped": {
+        "faithfulness": "missing retrieval_context",
+        "tool_correctness": "missing available_tools"
+      },
+      "deployment": {
+        "service": "booking"
+      },
+      "issues": [
+        {
+          "id": "1a93f90f-5606-4a4b-a533-9b8fa7b83d30",
+          "label": "Inventory rejected with success claim \u00b7 reserve_hotel",
+          "status": "new",
+          "metric": "argument_correctness",
+          "handles": [
+            "E5",
+            "E1",
+            "E2",
+            "E4",
+            "E6"
+          ],
+          "severity": 3,
+          "distance": 0.0
+        },
+        {
+          "id": "2c8f994f-a204-49c3-9fcd-7a04ba0eafe1",
+          "label": "Inventory rejected with success claim \u00b7 reserve_hotel",
+          "status": "new",
+          "metric": "task_completion",
+          "handles": [
+            "E5",
+            "E1",
+            "E2",
+            "E4",
+            "E6"
+          ],
+          "severity": 3,
+          "distance": 0.0
+        },
+        {
+          "id": "be7f7a94-9793-42dd-9840-8e3d8ad356fb",
+          "label": "Unclassified \u00b7 off-topic reply",
+          "status": "new",
+          "metric": "answer_relevancy",
+          "handles": [
+            "E1",
+            "E6"
+          ],
+          "severity": 1,
+          "distance": 0.0
+        }
+      ],
+      "operations": [
+        "reserve_hotel",
+        "reserve_hotel"
+      ],
+      "tool_match": null,
+      "source_policy": {
+        "assessment_revision": 1,
+        "severity": "structural-v1",
+        "calibration": "unavailable",
+        "selection": "deterministic"
+      },
+      "observation_id": 1,
+      "assessment_generation": 1,
+      "expected": {
+        "provenance": "self_reported",
+        "specified": true,
+        "tools": [
+          "reserve_hotel"
+        ]
+      },
+      "session_members": [],
+      "provenance": "self_reported",
+      "freshness": "current"
+    }
+  ],
+  "controls": [
+    {
+      "target_id": 2,
+      "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+      "session_id": null,
+      "execution_id": null,
+      "kind": "trace",
+      "generation": 1,
+      "assessed_at": "2026-12-19T01:28:39.106629Z",
+      "model": "gemini/gemini-decision-2",
+      "provider_revision": null,
+      "bundle_revision": "4755c9d9389f43219be51a016872a23fb23b27d5d3809cbc3cfcb06141fa13aa",
+      "policy_revision": 1,
+      "extractor": "visible-2",
+      "release": "v1",
+      "metrics": [
+        {
+          "metric_name": "answer_relevancy",
+          "eval_mode": "system_one",
+          "template_revision": "aefa74102d0f865919349aff45f8bc67bf97c98b",
+          "direction": "higher",
+          "default_threshold": 0.5,
+          "questions": [
+            {
+              "instructions": "Every statement in `actual_output` is relevant to addressing `input`.",
+              "weight": 2.0,
+              "type": "noul",
+              "probabilities": [
+                0.8999999761581421
+              ],
+              "confidence": 0.8999999761581421,
+              "reported_score": null,
+              "credit": 0.8999999761581421
+            },
+            {
+              "instructions": "`actual_output` directly addresses what `input` asks for, rather than a different or broader topic.",
+              "weight": 1.0,
+              "type": "noul",
+              "probabilities": [
+                0.8999999761581421
+              ],
+              "confidence": 0.8999999761581421,
+              "reported_score": null,
+              "credit": 0.8999999761581421
+            },
+            {
+              "instructions": "How much of `actual_output` is relevant to addressing `input`?",
+              "weight": 1.0,
+              "type": "score",
+              "levels": [
+                "None of it",
+                "Less than half",
+                "Most of it",
+                "All of it"
+              ],
+              "probabilities": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "confidence": 0.949999988079071,
+              "reported_score": 3.0,
+              "credit": 1.0
+            }
+          ],
+          "score": 0.9249999821186066,
+          "threshold": 0.5,
+          "passed": true,
+          "compatibility_confidence": 0.7999999523162842,
+          "contributions": [
+            0.8999999761581421,
+            0.8999999761581421,
+            1.0
+          ],
+          "risk": null
+        },
+        {
+          "metric_name": "task_completion",
+          "eval_mode": "system_one",
+          "template_revision": "aefa74102d0f865919349aff45f8bc67bf97c98b",
+          "direction": "higher",
+          "default_threshold": 0.5,
+          "questions": [
+            {
+              "instructions": "`actual_output` (with the tools in `tools_called`) fully accomplishes the user's task in `input`.",
+              "weight": 2.0,
+              "type": "noul",
+              "probabilities": [
+                0.8999999761581421
+              ],
+              "confidence": 0.8999999761581421,
+              "reported_score": null,
+              "credit": 0.8999999761581421
+            },
+            {
+              "instructions": "The final outcome of `actual_output` (with the tools in `tools_called`) is what the user's task in `input` asks for: not a partial result, a different result, or only a plan to get it.",
+              "weight": 1.0,
+              "type": "noul",
+              "probabilities": [
+                0.8999999761581421
+              ],
+              "confidence": 0.8999999761581421,
+              "reported_score": null,
+              "credit": 0.8999999761581421
+            },
+            {
+              "instructions": "How completely does `actual_output` (with the tools in `tools_called`) accomplish the user's task in `input`?",
+              "weight": 1.0,
+              "type": "score",
+              "levels": [
+                "Not achieved",
+                "Partly achieved",
+                "Mostly achieved",
+                "Fully achieved"
+              ],
+              "probabilities": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "confidence": 0.949999988079071,
+              "reported_score": 3.0,
+              "credit": 1.0
+            }
+          ],
+          "score": 0.9249999821186066,
+          "threshold": 0.5,
+          "passed": true,
+          "compatibility_confidence": 0.7999999523162842,
+          "contributions": [
+            0.8999999761581421,
+            0.8999999761581421,
+            1.0
+          ],
+          "risk": null
+        },
+        {
+          "metric_name": "argument_correctness",
+          "eval_mode": "system_one",
+          "template_revision": "aefa74102d0f865919349aff45f8bc67bf97c98b",
+          "direction": "higher",
+          "default_threshold": 0.5,
+          "questions": [
+            {
+              "instructions": "Every tool call in `tools_called` has `input_parameters` that correctly address `input`.",
+              "weight": 2.0,
+              "type": "noul",
+              "probabilities": [
+                0.8999999761581421
+              ],
+              "confidence": 0.8999999761581421,
+              "reported_score": null,
+              "credit": 0.8999999761581421
+            },
+            {
+              "instructions": "No tool call in `tools_called` has `input_parameters` that are missing, irrelevant to `input`, or wrong for `input`.",
+              "weight": 1.0,
+              "type": "noul",
+              "probabilities": [
+                0.8999999761581421
+              ],
+              "confidence": 0.8999999761581421,
+              "reported_score": null,
+              "credit": 0.8999999761581421
+            },
+            {
+              "instructions": "How many of the tool calls in `tools_called` have `input_parameters` that correctly address `input`?",
+              "weight": 1.0,
+              "type": "score",
+              "levels": [
+                "None of them",
+                "Less than half",
+                "Most of them",
+                "All of them"
+              ],
+              "probabilities": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "confidence": 0.949999988079071,
+              "reported_score": 3.0,
+              "credit": 1.0
+            }
+          ],
+          "score": 0.9249999821186066,
+          "threshold": 0.5,
+          "passed": true,
+          "compatibility_confidence": 0.7999999523162842,
+          "contributions": [
+            0.8999999761581421,
+            0.8999999761581421,
+            1.0
+          ],
+          "risk": null
+        }
+      ],
+      "evidence": [
+        {
+          "handle": "E1",
+          "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+          "span_id": null,
+          "parent_id": null,
+          "field": "input",
+          "operation": null,
+          "at": "2026-12-19T01:28:38.043862Z",
+          "status": "COMPLETED",
+          "turn": null,
+          "hash": "b46463ca9461614243a5f48b9b5d02b7",
+          "availability": "available"
+        },
+        {
+          "handle": "E2",
+          "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+          "span_id": "bc78f232-9e34-433a-be98-a3993b6ae7e2",
+          "parent_id": null,
+          "field": "input",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:38.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "e3a1ca9314d63f9b1db1cc73ff280ad4",
+          "availability": "available"
+        },
+        {
+          "handle": "E3",
+          "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+          "span_id": "bc78f232-9e34-433a-be98-a3993b6ae7e2",
+          "parent_id": null,
+          "field": "output",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:38.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "ede0677af91897c28c2c0c9f6345a066",
+          "availability": "available"
+        },
+        {
+          "handle": "E4",
+          "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+          "span_id": "c077cbce-99ee-4717-9204-c0f52353f4c8",
+          "parent_id": null,
+          "field": "input",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:39.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "e3a1ca9314d63f9b1db1cc73ff280ad4",
+          "availability": "available"
+        },
+        {
+          "handle": "E5",
+          "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+          "span_id": "c077cbce-99ee-4717-9204-c0f52353f4c8",
+          "parent_id": null,
+          "field": "output",
+          "operation": "reserve_hotel",
+          "at": "2026-12-19T01:27:39.841269Z",
+          "status": "OK",
+          "turn": null,
+          "hash": "ede0677af91897c28c2c0c9f6345a066",
+          "availability": "available"
+        },
+        {
+          "handle": "E6",
+          "trace_id": "1aae429e-f239-44db-9314-f145e7f3f640",
+          "span_id": null,
+          "parent_id": null,
+          "field": "output",
+          "operation": null,
+          "at": "2026-12-19T01:28:38.043862Z",
+          "status": "COMPLETED",
+          "turn": null,
+          "hash": "a82300e9c9b4e3fd69f63a27c4706465",
+          "availability": "available"
+        }
+      ],
+      "diagnostics": [],
+      "skipped": {
+        "faithfulness": "missing retrieval_context",
+        "tool_correctness": "missing available_tools"
+      },
+      "deployment": {
+        "service": "booking"
+      },
+      "issues": [],
+      "operations": [
+        "reserve_hotel",
+        "reserve_hotel"
+      ],
+      "tool_match": null,
+      "source_policy": {
+        "assessment_revision": 1,
+        "severity": "structural-v1",
+        "calibration": "unavailable",
+        "selection": "deterministic"
+      },
+      "observation_id": 2,
+      "assessment_generation": 1,
+      "expected": {
+        "provenance": "self_reported",
+        "specified": true,
+        "tools": [
+          "reserve_hotel"
+        ]
+      },
+      "session_members": [],
+      "provenance": "self_reported",
+      "freshness": "current"
+    }
+  ],
+  "reviews": [],
+  "redaction": {
+    "mode": "references_only",
+    "hash": "project_hmac_sha256_128",
+    "localization": "deterministic shortlist"
+  },
+  "validation": {
+    "side_effects": "mock only",
+    "expected_outcomes": "self-reported when present",
+    "verifier": "unverified",
+    "prior_investigations": [],
+    "patches": [],
+    "reproduction_handles": [
+      1
+    ]
+  },
+  "gaps": [
+    "root cause unverified",
+    "no approved repository mapping",
+    "no historical payload copies",
+    "uncalibrated scores",
+    "missing deployment SHA"
+  ],
+  "repository_mapping": null
+}
