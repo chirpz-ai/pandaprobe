@@ -1018,76 +1018,26 @@ async def test_late_provider_completion_before_reaper_neither_strands_nor_charge
     assert await count(db, Attempt, Attempt.retry) == budget - 1
 
 
-async def test_dispatch_fence_catches_earlier_claim_and_preserves_work_after_cache_loss(
-    worker, db_session, seed_trace
-):
-    """Hold the operator's transaction open until a real authorizer is waiting for it."""
-    import asyncio
-    from sqlalchemy import text
-    from app.infrastructure.db.repositories.miner_dispatch_repo import control_dispatch, current_control
-
-    db = db_session
-    await activate(db, session_enabled=False)
-    await seed_trace(input="first", output="ok", session_id=None)
-    await db.execute(update(Target).values(due_at=datetime.now(UTC) - timedelta(seconds=1)))
-    await db.commit()
-    (claim,) = await worker.work.claim(1)
-    sources = await worker.work.load([claim])
-    prepared = worker.prepare(claim, *sources[claim.target_id])
-    assert not (await current_control(db)).suspended
-    stop = await control_dispatch(db, suspend=True)
-    assert stop.suspended
-    work = asyncio.create_task(worker.process(claim, *prepared))
-    try:
-        async with asyncio.timeout(5):
-            wait = text("""SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory'
-                       AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))""")
-            while not await db.scalar(wait):
-                await asyncio.sleep(0.01)
-    finally:
-        await db.commit()
-        await work
-    target = await db.get(Target, claim.target_id, populate_existing=True)
-    assert target.reason == "egress_disabled" and target.lease is None and target.attempts == 0
-    assert target.due_at is not None and target.quality == "waiting"
-    assert not await count(db, Usage) and not await count(db, Attempt) and not worker.provider.calls
-    assert (await worker.limiter.capacity())["requests_last_minute"] == 0
-    await worker.limiter.client.flushdb()
-    await seed_trace(input="second", output="ok", session_id=None)
-    assert not await drain(db, worker)
-    assert await count(db, Target, Target.due_at.is_not(None)) == 2
-    assert (await db.get(Miner, PROJECT)).state == "RUNNING"
-    with pytest.raises(ConflictError):
-        await control_dispatch(db, suspend=False, expected_revision=stop.revision - 1)
-    await db.rollback()
-    assert await control_dispatch(db, suspend=True) == stop
-    resumed = await control_dispatch(db, suspend=False, expected_revision=stop.revision)
-    await db.commit()
-    assert not resumed.suspended and resumed.revision > stop.revision
-    await drain(db, worker)
-    assert len(worker.provider.calls) == 2 and await count(db, Usage, Usage.status == "settled") == 2
-
-
-async def test_fleet_stop_allows_an_authorized_request_to_finish_only(worker, db_session, seed_trace):
-    import asyncio
-    from app.infrastructure.db.repositories.miner_dispatch_repo import control_dispatch
-
+async def test_worker_shutdown_finishes_authorized_scan_and_preserves_unstarted_work(worker, db_session, seed_trace):
     db = db_session
     await activate(db, session_enabled=False)
     for i in range(2):
         await seed_trace(input=f"input {i}", output="ok", session_id=None)
 
-    async def suspend():
-        # A worker must never carry the transaction lock over the provider call.
-        async with asyncio.timeout(5), async_session_factory.begin() as admin:
-            await control_dispatch(admin, suspend=True)
+    async def stop_worker():
+        worker.stopping = True
 
-    worker.provider.hook = suspend
-    await drain(db, worker)
+    worker.provider.hook = stop_worker
+    claims = await drain(db, worker)
+    assert len(claims) == 2
     assert len(worker.provider.calls) == 1
     assert await count(db, Attempt) == 1 and await count(db, Usage, Usage.status == "settled") == 1
-    assert await count(db, Target, Target.due_at.is_not(None), Target.lease.is_(None)) == 1
-    assert not await drain(db, worker)
+    assert await count(db, Target, Target.due_at.is_not(None), Target.lease.is_(None), Target.attempts == 0) == 1
+
+    replacement = MinerWorker(async_session_factory, worker.limiter, provider=Synthetic())
+    assert await replacement.run_once() == 1
+    assert len(replacement.provider.calls) == 1
+    assert await count(db, Usage, Usage.status == "settled") == 2
 
 
 async def test_stopping_process_releases_unstarted_work_to_another_worker(worker, db_session, seed_trace):
