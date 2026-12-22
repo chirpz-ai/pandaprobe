@@ -19,7 +19,6 @@ from app.core.miner.investigation import InvestigationContext, Reference
 from app.core.miner.policy import POLICY_VERSION, PRICE_VERSION, Mutation
 from app.core.miner.views import AuditLane, InboxLane, Review, Selection, View, Viewport
 from app.infrastructure.db.engine import get_db_session
-from app.infrastructure.db.repositories.miner_dispatch_repo import current_control
 from app.infrastructure.db.repositories.miner_issues_repo import IssueRepository
 from app.infrastructure.db.repositories.miner_repo import verify_access
 from app.infrastructure.db.repositories.miner_views_repo import MinerViews
@@ -111,7 +110,7 @@ Reader = Annotated[MinerViews, Depends(_strict, scope="function")]
 async def status(ctx: Project, db: Database, redis: Cache) -> dict:
     """Get lifecycle, admission, permission and accepted project settings."""
     current = await MinerService(db, ctx.project.id).status()
-    dispatch = "egress_disabled" if (await current_control(db)).suspended else await dispatch_status(redis)
+    dispatch = await dispatch_status(redis)
     role = await verify_access(db, ctx.project.id, ctx.organization.id, ctx.user.id)
     return {
         **current,
