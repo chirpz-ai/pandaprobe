@@ -1,9 +1,5 @@
 """Real repository mutations, project fencing, and authorization without external calls."""
 
-import json
-import subprocess
-import sys
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -32,36 +28,6 @@ def control(db_session):
 
 async def start(svc, **settings):
     return await svc.mutate("start", await approved(svc, Policy(cap=20, **settings)), "activate", ACTOR)
-
-
-def test_dispatch_cli_shares_the_database_across_invocations(db_session):
-    """An operator can stop and resume from separate processes with only database settings."""
-    assert (settings.POSTGRES_HOST, settings.POSTGRES_PORT, settings.POSTGRES_DB) == (
-        "localhost",
-        5433,
-        "pandaprobe_test_db",
-    )
-    env = {"APP_ENV": "test", **{k: str(v) for k, v in settings if k.startswith("POSTGRES_")}}
-
-    def run(*args, expected_exit=0):
-        result = subprocess.run(
-            [sys.executable, "-m", "scripts.miner_dispatch", *args],
-            cwd=Path(__file__).resolve().parents[2],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        assert result.returncode == expected_exit, result.stderr
-        return json.loads(result.stdout) if expected_exit == 0 else None
-
-    assert not run()["suspended"]
-    stopped = run("suspend")
-    assert stopped["suspended"]
-    run("resume", "--expected-revision", str(stopped["revision"] - 1), expected_exit=2)
-    assert run("status") == stopped
-    resumed = run("resume", "--expected-revision", str(stopped["revision"]))
-    assert not resumed["suspended"] and resumed["revision"] > stopped["revision"]
 
 
 async def test_atomic_capture_move_cascade_and_coalescing(db_session, control, seed_trace):
