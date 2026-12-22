@@ -40,7 +40,6 @@ WITH eligible AS (
        ELSE 0 END) OVER (PARTITION BY j.org_id) AS served
  FROM miner_policy p JOIN projects j ON j.id=p.project_id
  WHERE p.state='RUNNING'
-   AND NOT coalesce((SELECT suspended FROM miner_dispatch_changes ORDER BY revision DESC LIMIT 1),false)
 ), due AS (
  SELECT e.*,next_job.kind,
    row_number() OVER (PARTITION BY e.org_id ORDER BY e.scheduled_at NULLS FIRST,e.project_id) AS turn
