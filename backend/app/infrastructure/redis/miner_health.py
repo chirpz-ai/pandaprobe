@@ -8,8 +8,8 @@ from redis.exceptions import RedisError
 
 from app.infrastructure.redis.miner import PREFIX
 
-DispatchState = Literal["ready", "configuration_error", "egress_disabled", "worker_offline", "unknown"]
-PRIORITY = ("ready", "configuration_error", "egress_disabled")
+DispatchState = Literal["ready", "configuration_error", "worker_offline", "unknown"]
+PRIORITY = ("ready", "configuration_error")
 
 
 def _key(state: str) -> str:
