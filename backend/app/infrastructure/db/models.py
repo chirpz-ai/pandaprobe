@@ -630,16 +630,6 @@ class UsageProjectModel(Base):
 # Accounting intentionally survives project/trace deletion and contains no source text.
 
 
-class MinerDispatchModel(Base):
-    """Fleet-wide suspension history. No project data or customer-controlled writes."""
-
-    __tablename__ = "miner_dispatch_changes"
-
-    revision: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    suspended: Mapped[bool] = mapped_column(Boolean)
-    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
-
-
 class MinerPolicyModel(Base):
     """One admission fence per project, independent of the number of workers."""
 
