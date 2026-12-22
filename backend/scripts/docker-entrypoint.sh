@@ -32,6 +32,7 @@ if [ -f ".env.${APP_ENV}" ]; then
 elif [ -f ".env" ]; then
     info "Loading .env"
     set -a
+    # shellcheck source=/dev/null
     source ".env"
     set +a
 fi
@@ -61,6 +62,7 @@ for arg in "$@"; do
         *uvicorn*) SERVICE_ROLE="app" ;;
         *beat*)    SERVICE_ROLE="beat" ;;
         *celery*)  SERVICE_ROLE="worker" ;;
+        app.infrastructure.queue.miner) SERVICE_ROLE="miner" ;;
     esac
 done
 
@@ -78,6 +80,9 @@ case "$SERVICE_ROLE" in
         ;;
     worker)
         echo -e "${BOLD}Starting:${NC} ${YELLOW}Worker (Celery)${NC}"
+        ;;
+    miner)
+        echo -e "  ${BOLD}Starting ${GREEN}Miner worker${NC}"
         ;;
     beat)
         echo -e "${BOLD}Starting:${NC} ${YELLOW}Beat (Celery)${NC}"
