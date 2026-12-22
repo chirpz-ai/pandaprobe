@@ -20,7 +20,7 @@ These tests pin two things:
 """
 
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
 import pytest
@@ -119,7 +119,10 @@ def test_invoice_item_create_accepts_subscription_scope() -> None:
         (stripe.Subscription, "id"),
         (stripe.Subscription, "status"),
         (stripe.Subscription, "items"),
+        (stripe.Subscription, "billing_cycle_anchor"),
+        (stripe.Subscription, "cancel_at"),
         (stripe.Subscription, "canceled_at"),
+        (stripe.Subscription, "ended_at"),
         # SubscriptionItem — where the billing period lives post-Basil
         (stripe.SubscriptionItem, "price"),
         (stripe.SubscriptionItem, "current_period_start"),
@@ -199,6 +202,7 @@ def svc() -> BillingService:
     """A BillingService with the repo and session stubbed out."""
     service = BillingService(MagicMock())
     service._repo = AsyncMock()
+    service._decision_ledger = AsyncMock()
     service._session = AsyncMock()
     return service
 
@@ -237,17 +241,23 @@ def _arrange_paid_invoice(svc: BillingService, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("app.services.billing_reporting_service.BillingReportingService.stage", AsyncMock())
     monkeypatch.setattr(svc, "calculate_unreported_overages", AsyncMock(return_value=OverageDetail()))
     item = MagicMock(current_period_start=1790000000, current_period_end=1792592000)
-    monkeypatch.setattr(stripe.Subscription, "retrieve", lambda *a, **k: MagicMock(items=MagicMock(data=[item])))
+    monkeypatch.setattr(
+        stripe.Subscription, "retrieve", lambda *a, **k: MagicMock(status="active", items=MagicMock(data=[item]))
+    )
     return sub
 
 
 async def test_invoice_paid_marks_the_period_billed(svc: BillingService, monkeypatch: pytest.MonkeyPatch) -> None:
     """The regression: this never ran, so history showed 'pending' forever."""
-    _arrange_paid_invoice(svc, monkeypatch)
+    sub = _arrange_paid_invoice(svc, monkeypatch)
 
     await svc.handle_invoice_paid({"object": _invoice(_DAHLIA_INVOICE)})
 
-    svc._repo.get_subscription_by_stripe_subscription.assert_awaited_once_with(_SUB_ID)
+    svc._decision_ledger.check_close.assert_awaited_once_with(sub.org_id, sub.current_period_start)
+    assert svc._repo.get_subscription_by_stripe_subscription.await_args_list == [
+        call(_SUB_ID),
+        call(_SUB_ID, lock=True),
+    ]
     assert svc._repo.mark_billed.await_count == 1, "a renewal must mark the closing period billed"
     assert svc._repo.advance_period.await_count == 1, "invoice.paid must advance the billing period"
 
@@ -300,6 +310,7 @@ async def test_only_a_renewal_closes_the_billing_period(
 async def test_invoice_payment_failed_marks_past_due(svc: BillingService) -> None:
     sub = _subscription()
     svc._repo.get_subscription_by_stripe_subscription.return_value = sub
+    svc._repo.invoice_already_billed.return_value = False
 
     await svc.handle_invoice_payment_failed({"object": _invoice(_DAHLIA_INVOICE)})
 
@@ -316,6 +327,7 @@ async def test_invoice_created_reaches_the_overage_sweep(svc: BillingService, mo
 
     await svc.handle_invoice_created({"object": _invoice(_DAHLIA_INVOICE)})
 
+    svc._repo.get_subscription_by_stripe_subscription.assert_has_awaits([call(_SUB_ID), call(_SUB_ID, lock=True)])
     reporter.assert_awaited_once_with(
         sub.org_id, period_start=sub.current_period_start, invoice_id=_DAHLIA_INVOICE["id"]
     )
@@ -366,3 +378,14 @@ async def test_invoice_commit_finishes_before_overage_lock_release(svc, monkeypa
     monkeypatch.setattr(svc, "release_overage_lock", release)
     await svc.handle_invoice_paid({"object": _invoice(_DAHLIA_INVOICE)})
     assert sequence[:2] == ["commit", "release"]
+
+
+async def test_pending_decisions_block_invoice_close(svc, monkeypatch):
+    from app.registry.exceptions import ConflictError
+
+    _arrange_paid_invoice(svc, monkeypatch)
+    svc._decision_ledger.check_close.side_effect = ConflictError("in flight")
+    with pytest.raises(ConflictError):
+        await svc.handle_invoice_paid({"object": _invoice(_DAHLIA_INVOICE)})
+    svc._repo.mark_billed.assert_not_awaited()
+    svc._repo.advance_period.assert_not_awaited()
