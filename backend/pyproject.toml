@@ -23,7 +23,7 @@ dependencies = [
     "slowapi>=0.1.9",
     "email-validator>=2.2.0",
     "python-multipart>=0.0.20",
-    "litellm>=1.104.0",
+    "litellm==1.114.0",
     "firebase-admin>=6.6.0",
     "supabase>=2.0.0",
     "scalar-fastapi>=1.8.2",
@@ -38,6 +38,7 @@ dependencies = [
 [dependency-groups]
 dev = ["ruff>=0.15.12"]
 test = [
+    "aiohttp>=3.12.0",
     "httpx>=0.28.0",
     "nest-asyncio>=1.6.0",
     "pytest>=9.0.3",
