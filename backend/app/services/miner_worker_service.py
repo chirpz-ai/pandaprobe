@@ -74,7 +74,13 @@ class MinerWorker:
         self.provider = provider
         self.stopping = False
         self._active: set[asyncio.Task[None]] = set()
+        self.slots_full_since: float | None = None
         self._writes: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
+
+    def _release_slot(self, task: asyncio.Task[None]) -> None:
+        """Any completion breaks continuous saturation, even if the slot immediately refills."""
+        self.slots_full_since = None
+        self._active.discard(task)
 
     def _write_turn(self, project: UUID) -> asyncio.Lock:
         """Queue local writers before pool checkout, never during external inference.
@@ -124,7 +130,9 @@ class MinerWorker:
                     target, evidence = self.prepare(c, *sources.pop(c.target_id))
                     task = tasks.create_task(self._safe_process(c, target, evidence))
                     self._active.add(task)
-                    task.add_done_callback(self._active.discard)
+                    if len(self._active) == capacity:
+                        self.slots_full_since = time.monotonic()
+                    task.add_done_callback(self._release_slot)
                 except Exception as exc:
                     logger.error(
                         "miner_projection_interrupted", project_ref=project_ref(c.project_id), error=type(exc).__name__
