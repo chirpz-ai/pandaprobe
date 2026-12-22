@@ -308,7 +308,6 @@ DEFERRED = (
     "permit_in_use",
     "dispatch_delayed",
     "rate_control_unavailable",
-    "egress_disabled",
     "rate_limit",
     "provider_unavailable",
     "timeout",
