@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
-import tempfile
 import time
-from contextlib import AsyncExitStack
+from collections.abc import Iterator
+from contextlib import AsyncExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import redis.asyncio as redis
@@ -31,7 +35,69 @@ from app.infrastructure.redis.miner_health import DispatchState, pulse
 from app.logging import logger
 from app.registry.settings import settings
 
-HEARTBEAT = Path(tempfile.gettempdir()) / "pandaprobe-miner-heartbeat"
+if TYPE_CHECKING:
+    from app.services.miner_worker_service import MinerWorker
+
+_PULSE_SECONDS = 15
+_STALE_SECONDS = 90
+
+
+@dataclass(slots=True)
+class _Progress:
+    """Check this replica's dispatch heartbeat and progress across all evaluation slots."""
+
+    last_heartbeat: float | None = None
+    stopping: bool = False
+    worker: MinerWorker | None = None
+
+    def slots_stalled(self) -> bool:
+        """Read one timestamp without inspecting asyncio tasks from the HTTP thread."""
+        since = self.worker.slots_full_since if self.worker is not None else None
+        return since is not None and time.monotonic() - since >= settings.MINER_WORKER_STALL_GRACE_SECONDS
+
+    def status(self) -> tuple[int, bytes]:
+        """Idle and busy workers both refresh their heartbeat on successful polls."""
+        if self.stopping:
+            return 503, b"stopping"
+        if self.last_heartbeat is None:
+            return 503, b"starting"
+        if time.monotonic() - self.last_heartbeat >= _STALE_SECONDS:
+            return 503, b"dispatch loop stalled"
+        if self.slots_stalled():
+            return 503, b"all evaluation slots stalled"
+        return 200, b"ok"
+
+
+@contextmanager
+def _health_server(progress: _Progress, port: int) -> Iterator[int]:
+    """Serve the Cloud Run probe independently of the event loop, within this worker process."""
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
+        def do_GET(self) -> None:
+            if self.path != "/health":
+                self.send_error(404)
+                return
+            status, body = progress.status()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    with ThreadingHTTPServer(("0.0.0.0", port), Handler) as server:
+        thread = Thread(target=server.serve_forever, args=(0.1,), name="miner-health", daemon=True)
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 async def report_health(limiter: RateLimiter | None = None) -> None:
@@ -189,8 +255,10 @@ async def run() -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     worker = None
+    progress = _Progress()
 
     def shutdown():
+        progress.stopping = True
         if worker is not None:
             worker.stopping = True
         stop.set()
@@ -208,9 +276,10 @@ async def run() -> None:
         AsyncExitStack() as resources,
     ):
         resources.push_async_callback(engine.dispose)
+        if port := os.environ.get("PORT"):
+            resources.enter_context(_health_server(progress, int(port)))
         limiter = RateLimiter(client)
         state = readiness()
-        heartbeat = 0
         if state == "ready":
             import litellm
 
@@ -220,6 +289,7 @@ async def run() -> None:
             restrict_provider_logging()
             resources.push_async_callback(litellm.close_litellm_async_clients)
             worker = MinerWorker(async_session_factory, limiter, provider=LLMEngine().decide)
+            progress.worker = worker
             work = worker.work
             logger.info("miner_worker_ready", concurrency=settings.MINER_WORKER_CONCURRENCY)
         else:
@@ -231,16 +301,17 @@ async def run() -> None:
             while not stop.is_set():
                 try:
                     count = await worker.fill_slots(group) if worker is not None else 0
-                    now = time.monotonic()
-                    if now >= heartbeat:
+                    last = progress.last_heartbeat
+                    if not stop.is_set() and (last is None or time.monotonic() - last >= _PULSE_SECONDS):
                         if worker is None:
                             async with async_session_factory.begin() as db:
                                 await db.execute(text("SELECT 1"))
-                        await pulse(client, state)
-                        HEARTBEAT.touch()
-                        heartbeat = now + 15
+                        # A responsive scheduler cannot advertise a stalled replica as available.
+                        if not progress.slots_stalled():
+                            await pulse(client, state)
+                        progress.last_heartbeat = time.monotonic()
                     if not count:
-                        await _sleep(stop, worker.idle_delay if worker is not None else 15)
+                        await _sleep(stop, worker.idle_delay if worker is not None else _PULSE_SECONDS)
                 except Exception as exc:
                     logger.error("miner_loop_error", error=type(exc).__name__)
                     await _sleep(stop, 5)
