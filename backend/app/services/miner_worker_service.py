@@ -36,7 +36,6 @@ from app.infrastructure.db.models import (
     UsageRecordModel as Record,
 )
 from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
-from app.infrastructure.db.repositories.miner_dispatch_repo import blocked, dispatch_fence
 from app.infrastructure.db.repositories.miner_grouping_repo import group
 from app.infrastructure.db.repositories.miner_repo import PeriodTransition, subscription
 from app.infrastructure.db.repositories.miner_telemetry_repo import project_ref
@@ -388,7 +387,6 @@ class MinerWorker:
                     t.reason = "history cancelled"
                     await finish(db, miner, t)
                     return False
-            await dispatch_fence(db)
             period = (
                 select(Record.id)
                 .where(
@@ -399,16 +397,10 @@ class MinerWorker:
                 )
                 .exists()
             )
-            record, suspended = (await db.execute(select(period, blocked()))).one()
-            if suspended or self.stopping:
-                # Preserve the same work and any earlier valid result. A fleet
-                # stop does not revoke project consent or consume retry budget.
-                if t.current_id is None:
-                    t.reason = "egress_disabled"
-                await finish(db, miner, t, preserve_due=True)
-                return False
+            record = await db.scalar(select(period))
             now = datetime.now(UTC)
-            if t.expires_at <= now + timedelta(seconds=settings.MINER_TIMEOUT_SECONDS + 2):
+            if self.stopping or t.expires_at <= now + timedelta(seconds=settings.MINER_TIMEOUT_SECONDS + 2):
+                # Leave unstarted work available to a replacement worker.
                 await finish(db, miner, t, preserve_due=True)
                 return False
             if not sub.current_period_start <= now < sub.current_period_end:
