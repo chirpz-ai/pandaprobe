@@ -154,7 +154,6 @@ _LOSS_GROUPS = {
         "rate_limit",
     ),
     "dispatch": (
-        "egress_disabled",
         "credentials_missing",
         "credentials_rejected",
         "provider_billing_unavailable",
