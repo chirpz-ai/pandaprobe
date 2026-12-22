@@ -1225,20 +1225,19 @@ async def test_monitoring_review_reversal_excludes_reviewer_text_and_idempotent_
     assert "Private" not in str(events) and str(PROJECT) not in str(events)
 
 
-async def test_postgres_suspension_takes_precedence_over_stale_worker_beacons(api, db_session, worker):
-    from app.infrastructure.db.repositories.miner_dispatch_repo import control_dispatch
+async def test_worker_outage_preserves_project_state_and_pending_scans(api, db_session, worker, seed_trace):
     from app.infrastructure.redis.miner_health import pulse
 
-    await activate(db_session)
+    await activate(db_session, session_enabled=False)
+    await seed_trace(input="queued during outage", output="ok", session_id=None)
+    status = await get(api)
+    assert status["dispatch"] == "worker_offline" and status["state"] == "RUNNING"
+    assert (await get(api, "/usage"))["total_events"] == 0
+
     await pulse(worker.limiter.client, "ready")
     assert (await get(api))["dispatch"] == "ready"
-    stop = await control_dispatch(db_session, suspend=True)
-    await db_session.commit()
-    status = await get(api)
-    assert status["dispatch"] == "egress_disabled" and status["state"] == "RUNNING"
-    await control_dispatch(db_session, suspend=False, expected_revision=stop.revision)
-    await db_session.commit()
-    assert (await get(api))["dispatch"] == "ready"
+    await drain(db_session, worker)
+    assert (await get(api, "/usage"))["total_events"] == len(worker.provider.calls) == 1
 
 
 async def test_audit_samples_respect_the_whole_view_without_new_scans(api, worker, db_session, seed_trace):
