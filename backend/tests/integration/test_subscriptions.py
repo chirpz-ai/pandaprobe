@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from app.api.context import ApiContext, AuthMethod
 from app.api.dependencies import get_api_context
 from app.core.billing.plans import PLAN_LIMITS
 from app.core.identity.entities import User
+from app.infrastructure.db.engine import async_session_factory
 from app.infrastructure.db.models import (
     MembershipModel,
     OrganizationModel,
@@ -136,6 +138,24 @@ async def test_billing_repository_get_or_create_usage_record_idempotent(db_sessi
     assert a.id == b.id
 
 
+async def test_concurrent_period_open_returns_the_same_record(db_session, billing_isolated_org):
+    repo = BillingRepository(db_session)
+    sub = await repo.create_subscription(billing_isolated_org)
+    await db_session.commit()
+    barrier = asyncio.Barrier(2)
+
+    async def open_period():
+        async with async_session_factory.begin() as session:
+            await barrier.wait()
+            return await BillingRepository(session).get_or_create_usage_record(
+                sub.org_id, sub.current_period_start, sub.current_period_end
+            )
+
+    first, second = await asyncio.gather(open_period(), open_period())
+    assert first.id == second.id
+    assert len(await repo.list_usage_history(billing_isolated_org)) == 1
+
+
 async def test_billing_repository_upsert_usage_counters(db_session, billing_isolated_org):
     repo = BillingRepository(db_session)
     sub = await repo.create_subscription(billing_isolated_org)
@@ -198,6 +218,40 @@ async def test_billing_repository_list_hobby_subscriptions_due_for_reset(db_sess
     due = await repo.list_hobby_subscriptions_due_for_reset(datetime.now(timezone.utc))
     assert len(due) == 1
     assert due[0].org_id == billing_isolated_org
+
+
+@pytest.mark.parametrize("plan", [SubscriptionPlan.STARTUP, SubscriptionPlan.HOBBY])
+async def test_delayed_hobby_reset_rechecks_plan_and_due_date(db_session, billing_isolated_org, plan):
+    """A stale job cannot delete paid counters or reset the next free cycle twice."""
+    from app.infrastructure.queue.tasks import _reset_single_hobby_org
+
+    org = billing_isolated_org
+    end = datetime.now(timezone.utc) - timedelta(hours=1)
+    start = end - timedelta(days=30)
+    repo = BillingRepository(db_session)
+    await repo.create_subscription(org, plan=plan, period_start=start, period_end=end)
+    await repo.create_usage_record(org, start, end)
+    await db_session.commit()
+    async with aioredis.from_url(settings.REDIS_URL, decode_responses=True) as redis:
+        key = UsageService._usage_key(org, start)
+        await redis.hset(key, mapping={"traces": 1000})
+        first = await _reset_single_hobby_org(str(org))
+        if plan == SubscriptionPlan.HOBBY:
+            assert first["status"] == "reset"
+            assert not await redis.exists(key)
+            # The account is still ACTIVE and HOBBY after the first job.
+            # Only the due-date check protects usage in the new cycle.
+            fresh = UsageService._usage_key(org, end)
+            await redis.hset(fresh, mapping={"traces": 23})
+            assert (await _reset_single_hobby_org(str(org)))["status"] == "skipped"
+            assert await redis.hget(fresh, "traces") == "23"
+            assert (await repo.get_subscription_by_org(org)).current_period_start == end
+            assert len(await repo.list_usage_history(org)) == 2
+        else:
+            assert first["status"] == "skipped"
+            assert (await repo.get_subscription_by_org(org)).current_period_start == start
+            assert await redis.hget(key, "traces") == "1000"
+            assert len(await repo.list_usage_history(org)) == 1
 
 
 async def test_billing_repository_list_paid_subscriptions_active_excludes_hobby(db_session, billing_isolated_org):
@@ -426,6 +480,7 @@ async def test_current_subscription_and_past_invoices_remain_accessible(
     assert resp.status_code == 200
     past_invoice = next(row for row in resp.json() if row["stripe_invoice_id"] == "in_former_pro")
     assert past_invoice["billed"] is True
+    assert past_invoice["miner_events"] == 0
     assert await repo.get_subscription_by_org(TEST_ORG_ID) == sub
     assert await repo.list_usage_history(TEST_ORG_ID) == history
 
