@@ -111,7 +111,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     # Remove all data while preserving the schema.
     await session.execute(
         text(
-            "TRUNCATE miner_dispatch_changes, eval_monitors, session_scores, trace_scores, eval_runs, spans, traces, api_keys, memberships, users, projects, subscriptions, usage_records, organizations CASCADE"
+            "TRUNCATE eval_monitors, session_scores, trace_scores, eval_runs, spans, traces, api_keys, memberships, users, projects, subscriptions, usage_records, organizations CASCADE"
         )
     )
     await session.commit()
