@@ -2,7 +2,13 @@
  * point buffers, tile indices and ordered paths as the deck.gl surface.
  */
 import type { Point } from "@/lib/api/miner";
-import { project, type Camera, type Size, type Tile } from "./geometry";
+import {
+  project,
+  paintKey,
+  type Camera,
+  type Size,
+  type Tile,
+} from "./geometry";
 import type { attributes, Segment } from "./layers";
 
 type Batch = {
@@ -15,7 +21,6 @@ export type Scene = {
   paths: Segment[];
   focus: boolean;
   dim: boolean;
-  light: boolean;
   rings: { positions: Point[]; radius: number; id: string; accent?: string }[];
 };
 type Projection = ReturnType<typeof project>;
@@ -134,7 +139,7 @@ function paintPoints(
         y - radius - 2 > height
       )
         continue;
-      const key = (tile.flags[i] & 0x3c0f) * 1024 + Math.round(radius * 8);
+      const key = paintKey(tile.flags[i]) * 1024 + Math.round(radius * 8);
       let glyph = glyphs.get(key);
       if (!glyph) {
         glyph = document.createElement("canvas");
@@ -165,13 +170,7 @@ function paintPoints(
 function links(ctx: CanvasRenderingContext2D, scene: Scene, p: Projection) {
   if (!scene.paths.length) return;
   ctx.lineWidth = scene.focus ? 1.6 : 0.8;
-  ctx.strokeStyle = scene.focus
-    ? scene.light
-      ? "#165183dc"
-      : "#dceeffe1"
-    : scene.light
-      ? "#3a608332"
-      : "#95c2e931";
+  ctx.strokeStyle = scene.focus ? "#dceeffe1" : "#95c2e931";
   ctx.beginPath();
   for (const { a, b } of scene.paths) {
     ctx.moveTo(...p.pixel(a));
@@ -264,7 +263,7 @@ export class CanvasSurface {
     );
     ctx.globalAlpha = 1;
     ctx.scale(ratio, ratio);
-    ctx.strokeStyle = scene.light ? "#1a2c3d" : "#f2f9ff";
+    ctx.strokeStyle = "#f2f9ff";
     for (const { positions, radius, accent } of scene.rings) {
       ctx.lineWidth = accent ? 0.7 : 1.4;
       ctx.beginPath();
