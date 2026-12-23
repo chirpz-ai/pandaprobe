@@ -275,15 +275,13 @@ export function ExploreControls({
         <button
           className="mn-btn mn-connections"
           role="switch"
-          aria-label="Show session connections"
+          aria-label="Show session paths"
           aria-checked={links}
-          title="Show session connections · No events consumed"
+          title="Connect consecutive traces in the same session · No events consumed"
           onClick={() => setLinks(!links)}
         >
           <Network size={14} />
-          <span className="mn-connections-label first-letter:uppercase">
-            <span className="mn-session-label">Session </span>connections
-          </span>
+          Session paths
           <span className="mn-switch-track">
             <i />
           </span>
