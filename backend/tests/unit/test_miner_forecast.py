@@ -28,11 +28,26 @@ def test_observed_reopen_rate_and_reserved_allowance():
     result = simulate(counts)
     assert result["trace_scans"] == 1260 and result["session_scans"] == 210
     assert result["additional_events"] == 1470 and result["full_period_events"] == 2940
+    assert result["recommended_cap"] == 3000
     assert result["sample_reopens"] == 35 and result["sample_eligible_sessions"] == 70
     assert result["baseline"] == 2143
     assert result["daily_volume_scenarios"] == [1470, 1470]
     assert simulate(counts, policy=Policy(cap=200))["additional_events"] == 57
     assert simulate(counts, policy=Policy(cap=100))["daily_volume_scenarios"] == [0, 0]
+
+
+def test_empty_live_window_suggests_the_full_period_volume_for_enabled_scopes():
+    empty = [Day()] * 7
+    both = simulate(empty)
+    assert both["example"] and both["recommended_cap"] == both["full_period_events"] == 10_000
+    # Half the period remains. The cap suggestion still covers a full period.
+    assert both["trace_scans"] == 4500 and both["session_scans"] == 500
+    traces = simulate(empty, policy=Policy(cap=200, session_enabled=False))
+    assert traces["recommended_cap"] == 9000 and traces["additional_events"] == 57
+    sessions = Policy(uncapped=True, mode="custom", trace_enabled=False, metrics=("conversation_completeness",))
+    assert simulate(empty, policy=sessions)["recommended_cap"] == 1000
+    history = simulate(empty, origin="backfill", kind="trace", start=NOW - timedelta(days=7), end=NOW)
+    assert history["recommended_cap"] == 100 and history["additional_events"] == 0
 
 
 def test_empirical_daily_scenarios_are_separate_from_examples_and_history():
@@ -41,6 +56,7 @@ def test_empirical_daily_scenarios_are_separate_from_examples_and_history():
     assert result["observed_days"] == 1 and result["daily_volume_scenarios"] == [0, 1330]
     empty = simulate([Day()] * 7, example_traces=1000, example_sessions=400)
     assert empty["example"] and empty["additional_events"] == 700
+    assert empty["recommended_cap"] == 1400
     assert empty["daily_volume_scenarios"] is None and empty["sample_reopens"] is None
     history = simulate(data, origin="catch_up", kind="session", start=NOW - timedelta(days=7), end=NOW, event_limit=3)
     assert not history["example"] and history["additional_events"] == 3 and history["trace_scans"] == 0
