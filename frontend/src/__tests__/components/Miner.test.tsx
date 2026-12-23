@@ -29,7 +29,12 @@ import {
   segments,
 } from "@/components/features/miner/paths";
 import { MapLabels } from "@/components/features/miner/MapLabels";
-import type { Issue, Point } from "@/lib/api/miner";
+import {
+  scorerFilter,
+  Timeline,
+} from "@/components/features/miner/ExploreControls";
+import type { Issue, Point, Scorer } from "@/lib/api/miner";
+import { metricBits } from "@/lib/constants/minerMetrics";
 
 // Core Python tile_bytes v1, including a handle greater than UINT32_MAX.
 const encoded =
@@ -42,7 +47,104 @@ beforeAll(() => {
   Object.assign(globalThis, { TextDecoder });
 });
 
+// Emitted by Python tile_bytes v2, both high session bits and a severe flag.
+const wide = () =>
+  Uint8Array.from(
+    Buffer.from(
+      "dgIAAHsiYWdncmVnYXRlIjpmYWxzZSwiYm91bmRzIjpbMCwwLDY1NTM2LDY1NTM2XSwiZm9ybWF0IjoyLCJncm91cHMiOlsibGVhcm5lciIsIm1lbW9yeSJdLCJsYXlvdXQiOjEsIm1ldHJpY3MiOnsiYW5zd2VyX3JlbGV2YW5jeSI6MSwiYXJndW1lbnRfY29ycmVjdG5lc3MiOjQsImJpYXMiOjEwMjQsImNvbmZpZGVuY2UiOjE2Mzg0LCJjb250ZXh0dWFsX3JlbGV2YW5jeSI6MTI4LCJjb252ZXJzYXRpb25fY29tcGxldGVuZXNzIjozMiwiZmFpdGhmdWxuZXNzIjo4LCJrbm93bGVkZ2VfcmV0ZW50aW9uIjozMjc2OCwicGlpX2xlYWthZ2UiOjQwOTYsInBsYW5fYWRoZXJlbmNlIjo1MTIsInBsYW5fcXVhbGl0eSI6MjU2LCJzdGVwX2VmZmljaWVuY3kiOjY0LCJzdW1tYXJpemF0aW9uIjo4MTkyLCJ0YXNrX2NvbXBsZXRpb24iOjIsInRvb2xfY29ycmVjdG5lc3MiOjE2LCJ0b3hpY2l0eSI6MjA0OCwidHVybl9yZWxldmFuY3kiOjY1NTM2fSwicmVjb3JkcyI6Miwic2Vjb25kYXJ5Ijp7fSwic2Vjb25kYXJ5X3RydW5jYXRlZCI6ZmFsc2UsInNuYXBzaG90IjoiYWxwaGEiLCJzdGF0dXMiOlsid2FpdGluZyIsInBhc3NlZCIsImZsYWdnZWQiLCJ1bmNlcnRhaW4iLCJ1bmF2YWlsYWJsZSIsInN0YWxlIl0sInRvdGFsIjoyfQoACwB7AAAAAAAAAAIAGDEBABQAFQDqAAAAAAAAAAIACBACAA==",
+      "base64",
+    ),
+  ).buffer;
+
+describe("Miner scoring versions", () => {
+  const scorer: Scorer = {
+    model: "gemini/gemini-decision-2",
+    provider_revision: null,
+    policy_version: 1,
+    spec: "a".repeat(64),
+    extractor: "visible-10",
+    metrics: ["answer_relevancy"],
+    assessed: 1,
+  };
+
+  it("distinguishes an unreported revision from all revisions", () => {
+    expect(scorerFilter(scorer)).toStrictEqual({
+      spec: scorer.spec,
+      policy_version: 1,
+      provider_revision: "",
+    });
+    expect(scorerFilter().provider_revision).toBeUndefined();
+    expect(
+      scorerFilter({ ...scorer, provider_revision: "reported" })
+        .provider_revision,
+    ).toBe("reported");
+  });
+
+  it("marks model and provider changes independently of the applicable questions", () => {
+    const scorers = [
+      scorer,
+      { ...scorer, spec: "b".repeat(64) },
+      { ...scorer, provider_revision: "reported" },
+      { ...scorer, provider_revision: "reported", model: "another-model" },
+    ];
+    render(
+      <Timeline
+        scorers={scorers}
+        steps={scorers.map((_, i) => ({
+          date: `2026-12-0${i + 1}`,
+          versions: [i],
+          flagged: 0,
+          total: 1,
+          assessed: 1,
+        }))}
+        step={null}
+        play={false}
+        seek={jest.fn()}
+        toggle={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("button", { name: /Scoring changed/ }),
+    ).toHaveLength(2);
+  });
+});
+
 describe("Miner visual projection", () => {
+  it("retains wide failure masks and the primary family independently of severity", () => {
+    const tile = decode(wide());
+    expect(tile.header.metrics).toEqual(metricBits);
+    expect(hit(tile, 0)).toMatchObject({
+      mask: 98304,
+      metric: "turn_relevancy",
+      quality: "flagged",
+      severe: true,
+      value: 123,
+      issue: "learner",
+    });
+    expect(hit(tile, 1)).toMatchObject({
+      mask: 32768,
+      metric: "knowledge_retention",
+      severe: false,
+      value: 234,
+    });
+    expect(
+      contours([tile])
+        .map((c) => c.metric)
+        .sort(),
+    ).toEqual(["knowledge_retention", "turn_relevancy"]);
+  });
+  it("rejects reserved bits, unknown status or metric bits, and mismatched record strides", () => {
+    for (const flags of [0xc0000000, 1 << 23, 0xf, 31 << 24]) {
+      const data = wide();
+      const buf = new DataView(data);
+      const offset = 4 + buf.getUint32(0, true) + 12;
+      buf.setUint32(offset, flags, true);
+      expect(() => decode(data)).toThrow("Invalid or stale Miner tile");
+    }
+    expect(() => decode(wide().slice(0, -4))).toThrow(
+      "Invalid or stale Miner tile",
+    );
+  });
   it("centers an isolated area with room for its boundary on wide and narrow maps", () => {
     const path: Point[] = [
       [1234, 1000],
@@ -198,7 +300,6 @@ describe("Miner visual projection", () => {
       edge: [1, 2, 1, 500, false],
     } as const;
     const scene: Scene = {
-      light: false,
       focus: false,
       dim: false,
       rings: [],
