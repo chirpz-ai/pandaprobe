@@ -35,13 +35,13 @@ import type {
   View,
 } from "@/lib/api/miner";
 import { queryKeys } from "@/lib/query/keys";
+import { tileQuery } from "./useLiveViewport";
 import {
   family,
   MetricIcon,
   num,
   labels,
   colors,
-  Loading,
   Failure,
   byMask,
   duration,
@@ -57,7 +57,6 @@ import {
   HOME,
   WORLD,
   clamp,
-  decodeTile,
   densityLayer,
   footprint,
   groupScale,
@@ -228,13 +227,8 @@ export default function Population({
   const keys = tilesFor(total, camera.zoom, bounds);
   const { tiles, loading, error } = useQueries({
     queries: keys.map((tile) => ({
-      queryKey: queryKeys.miner.view(api.scope, "map", { ...view, tile }),
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        decodeTile(await api.tile(view, tile, signal), view.snapshot, tile),
+      ...tileQuery(api, view, tile),
       enabled: size.width > 1 && !failure,
-      retry: false,
-      staleTime: Infinity,
-      gcTime: 25000,
     })),
     combine,
   });
@@ -810,8 +804,12 @@ export default function Population({
         <div className="mn-map-caption">
           <span>{release ?? "Grouped by issue"}</span>
           <span>
-            {bins ? "Density bins" : num(index.size) + " loaded"} ·{" "}
-            {(2 ** camera.zoom).toFixed(1)}×
+            {loading && !tiles.length
+              ? "Loading map…"
+              : bins
+                ? "Density bins"
+                : num(index.size) + " loaded"}{" "}
+            · {(2 ** camera.zoom).toFixed(1)}×
             {hover &&
               hover !== view.issue &&
               tiles.some((t) => t.header.secondary_truncated) &&
@@ -929,9 +927,9 @@ export default function Population({
           <Failure error={error} retry={refresh} />
         </div>
       ) : loading && !tiles.length ? (
-        <div className="mn-map-block">
-          <Loading>Loading points…</Loading>
-        </div>
+        <span className="sr-only" role="status">
+          Loading map…
+        </span>
       ) : (
         pick && <Tooltip pick={pick} size={size} issues={issues} />
       )}
