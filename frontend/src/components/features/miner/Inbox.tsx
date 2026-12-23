@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { queryKeys } from "@/lib/query/keys";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { listMembers } from "@/lib/api/organizations";
 import type {
   Issue,
@@ -22,6 +23,7 @@ import type {
   Review,
   View,
 } from "@/lib/api/miner";
+import { ExplorerSelect } from "./ExploreControls";
 import {
   colors,
   date,
@@ -138,30 +140,42 @@ export function Inbox(props: Props) {
             <h3>
               <InboxIcon size={15} />
               Issue inbox{" "}
-              <span>
-                {issues.length}
-                {next ? "+" : ""}
-              </span>
+              {!loading && (
+                <span>
+                  {issues.length}
+                  {next ? "+" : ""}
+                </span>
+              )}
             </h3>
-            <select
-              aria-label="Issue inbox filter"
+            <ExplorerSelect<InboxLane>
+              name="Issue inbox filter"
               title="Sorted by affected targets, severity and review status"
               value={props.lane}
-              onChange={(e) => props.setLane(e.target.value as InboxLane)}
-            >
-              <option value="active">By impact</option>
-              <option value="severe">High severity</option>
-              <option value="singletons">Rare severe</option>
-              <option value="unclassified">Unclassified</option>
-              <option value="reviewing">Under review</option>
-              <option value="quiet">Set aside</option>
-              <option value="all">All issues</option>
-            </select>
+              onChange={props.setLane}
+              choices={[
+                ["active", "By impact"],
+                ["severe", "High severity"],
+                ["singletons", "Rare severe"],
+                ["unclassified", "Unclassified"],
+                ["reviewing", "Under review"],
+                ["quiet", "Set aside"],
+                ["all", "All issues"],
+              ]}
+            />
           </div>
           {error ? (
             <Failure error={error} retry={refresh} />
           ) : loading ? (
-            <Loading>Loading issues…</Loading>
+            <div className="mn-inbox-list" role="status">
+              <span className="sr-only">Loading issues…</span>
+              {Array.from({ length: 4 }, (_, i) => (
+                <div key={i} className="space-y-3 p-4">
+                  <Skeleton className="h-2 w-1/3 motion-reduce:animate-none" />
+                  <Skeleton className="h-3 w-3/4 motion-reduce:animate-none" />
+                  <Skeleton className="h-2 w-1/2 motion-reduce:animate-none" />
+                </div>
+              ))}
+            </div>
           ) : !issues.length ? (
             <div className="mn-blank">
               <Check size={22} />
