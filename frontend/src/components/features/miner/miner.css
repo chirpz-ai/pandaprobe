@@ -12,7 +12,6 @@
   --live: #80dfbb;
   --alert: #ff877a;
   --caution: #f5c664;
-  --sky: #6bd1ed;
   --shadow: rgba(0, 0, 0, 0.35);
   --sans: var(--font-geist-sans), sans-serif;
   --mono: var(--font-geist-mono), monospace;
@@ -30,7 +29,7 @@
 }
 .miner :is(button, summary, input, select, textarea, a):focus-visible,
 .miner [tabindex]:focus-visible {
-  outline: 2px solid var(--sky);
+  outline: 2px solid var(--color-brand-blue);
   outline-offset: 2px;
 }
 .miner button:disabled,
@@ -56,7 +55,7 @@
   flex-shrink: 0;
   stroke-width: 1.65;
 }
-.miner h2:not(.mn-setup h2),
+.miner :is(.mn-empty, .mn-settings:not(.mn-setup)) > h2,
 .miner h3,
 .miner h4 {
   font-family: var(--sans);
@@ -65,7 +64,7 @@
   color: var(--bright);
   letter-spacing: -0.02em;
 }
-.miner h2:not(.mn-setup h2) {
+.miner :is(.mn-empty, .mn-settings:not(.mn-setup)) > h2 {
   font-size: var(--text-2xl);
 }
 .miner h3 {
@@ -84,8 +83,17 @@
   font-weight: 550;
   color: var(--bright);
 }
-.miner .mn-tone {
+.miner svg.mn-tone,
+.miner .mn-contours .mn-tone {
   color: var(--tone);
+}
+/* The brand colors need a lighter tint for small text on dark surfaces. */
+.mn-point-tip .mn-tone,
+.mn-map-label b,
+.mn-issue-rubric,
+.mn-issue-meta b,
+.mn-issue-detail .mn-between strong {
+  color: color-mix(in srgb, var(--tone) 76%, white);
 }
 .mn-titlebar,
 .mn-row,
@@ -216,7 +224,7 @@
   border-color: color-mix(in srgb, var(--line) 70%, var(--dim));
 }
 .mn-link {
-  color: var(--sky);
+  color: var(--color-brand-blue);
   width: max-content;
   max-width: 100%;
 }
@@ -329,7 +337,6 @@
   --ink: var(--color-text);
   --soft: var(--color-text-dim);
   --dim: var(--color-text-muted);
-  --sky: var(--color-brand-blue);
   --approval-space: 6.5rem;
   max-width: 56rem;
   padding: 0;
@@ -807,8 +814,11 @@ main:has(> .miner > .mn-setup) {
   height: 100%;
   min-width: 1px;
 }
+.mn-bars > div > i,
+.mn-trace-key {
+  background: #6bd1ed;
+}
 .mn-bars > div > i {
-  background: var(--sky);
   display: block;
 }
 .mn-bars > div > i:first-child,
@@ -838,9 +848,6 @@ main:has(> .miner > .mn-setup) {
   width: 8px;
   height: 8px;
   display: inline-block;
-}
-.mn-trace-key {
-  background: var(--sky);
 }
 .mn-job {
   padding-top: 13px;
@@ -956,18 +963,6 @@ main:has(> .miner > .mn-setup) {
 /* Active Miner toolbar */
 .miner:has(> .mn-toolbar) {
   gap: 10px;
-  &
-    :is(
-      .mn-titlebar,
-      .mn-toolbar,
-      .mn-breadcrumbs,
-      .mn-ribbon,
-      .mn-visual-head,
-      .mn-inbox-head,
-      .mn-playback
-    ) {
-    --sky: var(--color-brand-blue);
-  }
   & > .mn-titlebar {
     padding-bottom: 2px;
     gap: 6px;
@@ -1034,8 +1029,8 @@ main:has(> .miner > .mn-setup) {
   gap: 5px;
 }
 .mn-period-options .mn-btn[aria-pressed="true"] {
-  border-color: var(--sky);
-  color: var(--sky);
+  border-color: var(--color-brand-blue);
+  color: var(--color-brand-blue);
 }
 .mn-window {
   padding-top: 12px;
@@ -1118,6 +1113,7 @@ main:has(> .miner > .mn-setup) {
   overflow-wrap: anywhere;
 }
 .mn-visual-head .mn-breadcrumbs {
+  container: crumbs / inline-size;
   min-width: 0;
   flex: 1;
   flex-wrap: nowrap;
@@ -1125,7 +1121,7 @@ main:has(> .miner > .mn-setup) {
   white-space: nowrap;
   scrollbar-width: thin;
 }
-.mn-visual-head .mn-breadcrumbs button {
+.mn-visual-head .mn-breadcrumbs > button {
   flex-shrink: 0;
   border-left: 1px solid var(--line);
   padding-left: 8px;
@@ -1137,6 +1133,72 @@ main:has(> .miner > .mn-setup) {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+.mn-area-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.mn-visual-head .mn-area-actions {
+  flex-wrap: nowrap;
+  max-width: none;
+}
+.miner .mn-area-actions button {
+  font: var(--text-xs)/1.25 var(--mono);
+}
+.mn-area-flags {
+  font-weight: 400;
+  color: var(--soft);
+}
+@container crumbs (min-width: 365px) {
+  .mn-area-actions {
+    border-left: 1px solid var(--line);
+    padding-left: 10px;
+    gap: 8px;
+  }
+}
+@container crumbs (max-width: 510px) {
+  .mn-area-actions button span span {
+    display: none;
+  }
+}
+@container crumbs (max-width: 350px) {
+  .mn-area-flags {
+    display: none;
+  }
+}
+@container crumbs (min-width: 215px) and (max-width: 265px) {
+  .mn-area-actions button svg {
+    display: none;
+  }
+  .miner .mn-area-actions button {
+    padding-inline: 5px;
+  }
+}
+@container crumbs (max-width: 215px) {
+  .mn-area-actions button span {
+    display: none;
+  }
+  .miner .mn-area-actions button {
+    width: 28px;
+    padding: 0;
+  }
+}
+@container crumbs (max-width: 164px) {
+  .mn-area-caption {
+    display: none;
+  }
+  .mn-area-actions strong {
+    border-left: 1px solid var(--line);
+    padding-left: 5px;
+  }
+  .mn-area-actions {
+    gap: 4px;
+    font-size: var(--text-caption);
+  }
 }
 .mn-ribbon {
   display: flex;
@@ -1313,7 +1375,6 @@ main:has(> .miner > .mn-setup) {
 .mn-visual-head h3 {
   white-space: nowrap;
 }
-.mn-layout-info,
 .mn-inbox-head > span {
   color: var(--dim);
   font: var(--text-caption)/1.3 var(--mono);
@@ -1363,6 +1424,35 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-contours {
   z-index: 0;
+}
+.mn-source-marker {
+  position: absolute;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--color-brand-yellow);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1px var(--base),
+    inset 0 0 0 1px var(--base);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mn-source-marker::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border: inherit;
+    border-radius: inherit;
+    animation: mn-locate 900ms ease-out 350ms 2;
+  }
+  @keyframes mn-locate {
+    to {
+      transform: scale(2.3);
+      opacity: 0;
+    }
+  }
 }
 .mn-turns {
   z-index: 3;
@@ -1471,7 +1561,6 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-map-label b {
   font: 500 var(--text-caption)/1 var(--mono);
-  color: var(--tone);
 }
 .miner .mn-map-label.mn-map-focus {
   border-color: var(--tone);
@@ -1551,9 +1640,6 @@ main:has(> .miner > .mn-setup) {
   width: 7px;
   height: 7px;
   background: #8191a6;
-}
-.mn-legend span:nth-child(2) i {
-  background: conic-gradient(#ff8277, #f2c357, #b095ff, #53ceeb, #ff8277);
 }
 .mn-legend span:nth-child(3) i {
   border: 1px solid var(--dim);
@@ -1709,7 +1795,6 @@ main:has(> .miner > .mn-setup) {
   letter-spacing: -0.01em;
 }
 .mn-issue-rubric {
-  color: var(--tone);
   font-weight: 500;
   font-size: var(--text-caption);
   gap: 5px;
@@ -1748,9 +1833,6 @@ main:has(> .miner > .mn-setup) {
 .mn-issue-scope > span:last-child::before {
   content: "·";
   margin-right: 5px;
-}
-.mn-issue-meta b {
-  color: var(--tone);
 }
 .mn-share {
   height: 3px;
@@ -1793,7 +1875,6 @@ main:has(> .miner > .mn-setup) {
   font-size: var(--text-base);
 }
 .mn-issue-detail .mn-between strong {
-  color: var(--tone);
   font-family: var(--mono);
 }
 .mn-issue-detail > .mn-section {
@@ -1839,7 +1920,7 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-example:hover,
 .mn-example:hover span {
-  color: var(--sky);
+  color: var(--color-brand-blue);
 }
 .mn-review,
 .mn-release {
@@ -1867,16 +1948,9 @@ main:has(> .miner > .mn-setup) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
-.mn-audit select {
-  color: var(--ink);
-  background: var(--panel);
-  padding: 4px 7px;
-  min-height: 29px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-}
-.mn-audit span {
+.mn-audit > span {
   margin-left: auto;
 }
 .mn-audit p {
@@ -1924,7 +1998,7 @@ main:has(> .miner > .mn-setup) {
   background: var(--elevated);
 }
 .mn-table-row[aria-selected="true"] {
-  border-left: 2px solid var(--sky);
+  box-shadow: inset 2px 0 var(--color-brand-blue);
 }
 .mn-table-row > span,
 .mn-table-row strong,
@@ -1959,7 +2033,7 @@ main:has(> .miner > .mn-setup) {
 .miner.mn-drawer {
   position: fixed;
   inset: 0 0 0 auto;
-  width: min(100%, 476px);
+  width: min(500px, 90vw);
   height: 100dvh;
   min-height: 0;
   gap: 0;
@@ -1978,55 +2052,35 @@ main:has(> .miner > .mn-setup) {
     transform: translateX(0);
   }
 }
-.mn-drawer-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 22px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-}
-.mn-drawer-head h2 {
-  font: 500 var(--text-lg)/1.35 var(--sans);
-  letter-spacing: -0.025em;
-}
-.mn-drawer-head p,
 .mn-drawer-body p {
   color: var(--soft);
   font-size: var(--text-xs);
   line-height: 1.6;
 }
-.mn-drawer-nav {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 0 clamp(5px, 3cqi, 14px);
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  flex-shrink: 0;
-  overflow-x: auto;
-}
-.miner .mn-drawer-nav button {
+.mn-turn-toggle {
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex: auto;
   gap: 5px;
-  min-height: 36px;
-  padding: 4px;
-  font-size: var(--text-xs);
+  min-height: 24px;
   color: var(--ink);
 }
-.mn-drawer-nav button span {
-  font: var(--text-caption)/1 var(--mono);
-  color: var(--soft);
-}
-.miner .mn-drawer-nav button:is(:hover, :focus-visible) {
+.mn-turn-toggle:hover {
   color: var(--bright);
-  background: var(--elevated);
 }
-.mn-drawer-body h3[tabindex] {
-  scroll-margin-top: 18px;
+.mn-turn-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.mn-adjacent {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  font-family: var(--mono);
+}
+.mn-adjacent + p {
+  margin-top: 8px;
 }
 .mn-drawer-body .mn-example span {
   white-space: nowrap;
@@ -2039,7 +2093,7 @@ main:has(> .miner > .mn-setup) {
   overflow-wrap: anywhere;
 }
 .mn-drawer-body .mn-section {
-  padding: 18px 22px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2074,7 +2128,7 @@ main:has(> .miner > .mn-setup) {
   padding: 8px 10px;
 }
 .mn-ref b {
-  color: var(--sky);
+  color: var(--color-brand-blue);
   font-family: var(--mono);
 }
 .mn-ref small {
@@ -2215,11 +2269,6 @@ main:has(> .miner > .mn-setup) {
     font-size: var(--text-xs);
   }
 }
-@container miner (max-width:1040px) {
-  .mn-toolbar .mn-session-label {
-    display: none;
-  }
-}
 @container miner (max-width:1000px) {
   .mn-recency {
     flex-basis: 100%;
@@ -2237,7 +2286,6 @@ main:has(> .miner > .mn-setup) {
   .mn-workspace {
     --rail: 260px;
   }
-  .mn-layout-info,
   .mn-legend small {
     display: none;
   }
@@ -2318,7 +2366,7 @@ main:has(> .miner > .mn-setup) {
   .mn-toolbar {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .mn-visual-head .mn-breadcrumbs:not(:empty) {
+  .mn-visual-head .mn-breadcrumbs:not(:empty):not(:has(.mn-area-actions)) {
     flex-basis: 100%;
     order: 1;
   }
@@ -2358,7 +2406,7 @@ main:has(> .miner > .mn-setup) {
   .mn-visual-head {
     gap: 4px;
   }
-  .mn-visual-head .mn-row h3 {
+  .mn-visual-head h3 {
     font-size: var(--text-xs);
   }
   .mn-legend {
@@ -2379,14 +2427,21 @@ main:has(> .miner > .mn-setup) {
   .mn-ticks {
     gap: 1px;
   }
-  .mn-drawer-body .mn-section {
-    padding: 16px;
-  }
   .mn-metric summary {
     flex-wrap: wrap;
   }
 }
+@container miner (min-width: 301px) and (max-width: 530px) {
+  .miner .mn-visual-head:has(.mn-area-actions) .mn-segments button {
+    font-size: 0;
+    gap: 0;
+    padding-inline: 6px;
+  }
+}
 @container miner (max-width:300px) {
+  .mn-visual-head h3 {
+    min-height: 28px;
+  }
   .mn-titlebar .mn-settings-label {
     display: none;
   }
