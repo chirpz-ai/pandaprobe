@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useProjectPath } from "@/hooks/useNavigation";
 import { EvaluationSidebar } from "@/components/features/EvaluationSidebar";
+import { Button } from "@/components/ui/Button";
 import { queryKeys } from "@/lib/query/keys";
 import type { MetricResult, MinerApi, NodeDetail, View } from "@/lib/api/miner";
 import {
@@ -188,27 +189,78 @@ type Props = {
   inspect: (id: number) => void;
   showIssue: (id: string) => void;
 };
-function Conversation({
-  api,
-  view,
-  id,
-  links,
-  inspect,
-  node,
-}: Props & { node: NodeDetail }) {
-  const [expanded, setExpanded] = useState(links);
-  const base = useProjectPath();
+type TurnProps = Pick<Props, "api" | "view" | "id" | "inspect">;
+
+function AdjacentTurns({ api, view, id, inspect }: TurnProps) {
   const path = useQuery({
     queryKey: queryKeys.miner.view(api.scope, "conversation", { ...view, id }),
     queryFn: ({ signal }) =>
       api.links(view, [0, 0, WORLD, WORLD], id, undefined, signal),
-    enabled: expanded && view.kind === "trace",
     staleTime: Infinity,
     retry: false,
   });
-  const before = path.data?.edges.find((e) => e[1] === id);
-  const after = path.data?.edges.find((e) => e[0] === id);
+  if (path.isPending) return <p>Finding turns…</p>;
+  if (path.isError)
+    return (
+      <div className="mn-between">
+        <p>Couldn’t load adjacent turns.</p>
+        <button className="mn-link" onClick={() => void path.refetch()}>
+          Retry
+        </button>
+      </div>
+    );
+
+  const before = path.data.edges.find((e) => e[1] === id);
+  const after = path.data.edges.find((e) => e[0] === id);
   const turn = before ? before[2] + 1 : after?.[2];
+  return (
+    <>
+      {turn ? (
+        <div className="mn-adjacent">
+          <button
+            className="mn-btn"
+            disabled={!before}
+            onClick={() => before && inspect(before[0])}
+          >
+            <ChevronLeft size={13} />
+            Previous
+          </button>
+          <span>Turn {turn}</span>
+          <button
+            className="mn-btn"
+            disabled={!after}
+            onClick={() => after && inspect(after[1])}
+          >
+            Next
+            <ChevronRight size={13} />
+          </button>
+        </div>
+      ) : (
+        <p>No adjacent turns in this view.</p>
+      )}
+      {before && (
+        <p>
+          {duration(before[3] / 1000)} since the previous turn started
+          {before[4] ? " · execution times overlap" : ""}
+        </p>
+      )}
+      {path.data.truncated && <p>Some turns are hidden.</p>}
+    </>
+  );
+}
+
+function Conversation({
+  expanded,
+  onToggle,
+  node,
+  ...turns
+}: TurnProps & {
+  expanded: boolean;
+  onToggle: () => void;
+  node: NodeDetail;
+}) {
+  const panel = useId();
+  const base = useProjectPath();
   return (
     <div className="mn-section">
       <div className="mn-between">
@@ -223,8 +275,8 @@ function Conversation({
           Show conversation <ArrowUpRight size={13} />
         </Link>
       </div>
-      <p>{node.session_id}</p>
-      {view.kind === "session" ? (
+      <p className="font-mono">{node.session_id}</p>
+      {turns.view.kind === "session" ? (
         <div className="mn-path">
           {node.session_members.map((trace, i) => (
             <Link key={trace} href={base + "/traces/" + trace}>
@@ -232,47 +284,20 @@ function Conversation({
             </Link>
           ))}
         </div>
-      ) : !expanded ? (
-        <button className="mn-btn" onClick={() => setExpanded(true)}>
-          Show adjacent turns
-        </button>
-      ) : path.isPending ? (
-        <Loading>Finding turns…</Loading>
       ) : (
         <>
-          <div className="mn-between">
-            <button
-              className="mn-btn"
-              disabled={!before}
-              onClick={() => before && inspect(before[0])}
-            >
-              <ChevronLeft size={13} />
-              Previous
-            </button>
-            <span>{turn ? "Turn " + turn : "No visible neighbors"}</span>
-            <button
-              className="mn-btn"
-              disabled={!after}
-              onClick={() => after && inspect(after[1])}
-            >
-              Next
-              <ChevronRight size={13} />
-            </button>
+          <button
+            className="mn-turn-toggle"
+            aria-expanded={expanded}
+            aria-controls={panel}
+            onClick={onToggle}
+          >
+            <ChevronDown size={14} />
+            {expanded ? "Hide" : "Show"} adjacent turns
+          </button>
+          <div id={panel} hidden={!expanded} aria-live="polite">
+            {expanded && <AdjacentTurns {...turns} />}
           </div>
-          {before && (
-            <p>
-              {duration(before[3] / 1000)} since the previous turn started
-              {before[4] ? " · execution times overlap" : ""}
-            </p>
-          )}
-          <p>
-            {path.isError
-              ? "Connections unavailable. "
-              : path.data?.truncated
-                ? "Some links are hidden. "
-                : ""}
-            Filters can hide a neighbor. Timing alone does not prove causation.
-          </p>
         </>
       )}
     </div>
@@ -283,15 +308,8 @@ export function NodeDrawer(props: Props) {
   const { view, id, api, onClose, showIssue } = props;
   const base = useProjectPath();
   const [evaluation, setEvaluation] = useState(false);
-  const overview = useRef<HTMLHeadingElement>(null);
-  const checks = useRef<HTMLHeadingElement>(null);
-  const sources = useRef<HTMLHeadingElement>(null);
-  const versions = useRef<HTMLHeadingElement>(null);
-  function jump(heading: HTMLHeadingElement | null) {
-    if (!heading) return;
-    heading.focus({ preventScroll: true });
-    heading.scrollIntoView({ block: "start" });
-  }
+  const [expanded, setExpanded] = useState(props.links);
+  const opener = useRef<HTMLElement | null>(null);
   // A matched pass may lie outside the active failure filter. Scope the lookup
   // to the same project and target kind, and reacquire the current generation.
   const node = useQuery({
@@ -327,43 +345,40 @@ export function NodeDrawer(props: Props) {
     >
       <Dialog.Portal>
         <Dialog.Overlay className="mn-shade" />
-        <Dialog.Content className="miner mn-drawer ph-no-capture">
-          <div className="mn-drawer-head">
-            <div>
-              <Dialog.Title>
-                {view.kind === "trace" ? "Trace" : "Session"} #{id}
-              </Dialog.Title>
-              <Dialog.Description>
-                Current assessment and evidence
-              </Dialog.Description>
-            </div>
-            <Dialog.Close className="mn-ghost" aria-label="Close inspection">
-              <X size={17} />
+        <Dialog.Content
+          className="miner mn-drawer ph-no-capture"
+          onOpenAutoFocus={() => {
+            if (document.activeElement instanceof HTMLElement)
+              opener.current = document.activeElement;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (document.activeElement === document.body)
+              opener.current?.focus({ preventScroll: true });
+          }}
+        >
+          <div className="flex h-12 shrink-0 items-center justify-between border-b border-divider bg-surface px-4">
+            <Dialog.Title className="font-mono text-xs text-text-muted">
+              {view.kind === "trace" ? "Trace" : "Session"} #{id}
+            </Dialog.Title>
+            <Dialog.Description className="sr-only">
+              Current assessment and evidence
+            </Dialog.Description>
+            <Dialog.Close asChild>
+              <Button variant="ghost" size="icon" aria-label="Close inspection">
+                <X className="size-3.5" />
+              </Button>
             </Dialog.Close>
           </div>
-          {data && (
-            <nav className="mn-drawer-nav" aria-label="Inspection sections">
-              <button onClick={() => jump(overview.current)}>Overview</button>
-              <button onClick={() => jump(checks.current)}>
-                Checks <span>{data.metrics.length}</span>
-              </button>
-              <button onClick={() => jump(sources.current)}>
-                Sources <span>{data.evidence.length}</span>
-              </button>
-              <button onClick={() => jump(versions.current)}>Versions</button>
-            </nav>
-          )}
           {node.isError ? (
             <Failure error={node.error} retry={() => node.refetch()} />
           ) : !data ? (
             <Loading>Resolving evidence…</Loading>
           ) : (
-            <div className="mn-drawer-body" key={data.generation}>
+            <div className="mn-drawer-body" key={id + ":" + data.generation}>
               <div className="mn-section">
                 <div className="mn-between">
-                  <h3 ref={overview} tabIndex={-1}>
-                    {data.workflow}
-                  </h3>
+                  <h3>{data.workflow}</h3>
                   <Result quality={data.quality} />
                 </div>
                 <p>
@@ -393,22 +408,26 @@ export function NodeDrawer(props: Props) {
                     Open trace waterfall <ArrowUpRight size={13} />
                   </Link>
                 )}
-                <div className="mn-row">
-                  {!!target && (
+                {!!target && (
+                  <>
                     <button
                       className="mn-btn"
                       onClick={() => setEvaluation(true)}
                     >
                       <FlaskConical size={13} /> Run detailed evaluation
                     </button>
-                  )}
-                </div>
-                <p>
-                  Separate evaluation · one event per selected metric for this{" "}
-                  {view.kind}. Review the estimate before submitting.
-                </p>
+                    <p>One additional event per selected metric.</p>
+                  </>
+                )}
               </div>
-              {data.session_id && <Conversation {...props} node={data} />}
+              {data.session_id && (
+                <Conversation
+                  {...props}
+                  node={data}
+                  expanded={expanded}
+                  onToggle={() => setExpanded(!expanded)}
+                />
+              )}
               {!!data.issues.length && (
                 <div className="mn-section">
                   <h3>Related issues</h3>
@@ -433,9 +452,7 @@ export function NodeDrawer(props: Props) {
                 </div>
               )}
               <div className="mn-section">
-                <h3 ref={checks} tabIndex={-1}>
-                  Decision checks
-                </h3>
+                <h3>Decision checks</h3>
                 {data.local_only && (
                   <p>Local evidence only. No decision event was charged.</p>
                 )}
@@ -472,9 +489,7 @@ export function NodeDrawer(props: Props) {
                 ))}
               </div>
               <div className="mn-section">
-                <h3 ref={sources} tabIndex={-1}>
-                  Evidence
-                </h3>
+                <h3>Evidence</h3>
                 {data.diagnostics
                   .filter((item) => item !== signal)
                   .map((item, i) => (
@@ -510,9 +525,7 @@ export function NodeDrawer(props: Props) {
                 </p>
               </div>
               <div className="mn-section">
-                <h3 ref={versions} tabIndex={-1}>
-                  Provenance
-                </h3>
+                <h3>Provenance</h3>
                 <dl className="mn-facts">
                   <dt>Evidence</dt>
                   <dd>
