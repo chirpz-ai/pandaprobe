@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent, type Ref } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { ChevronRight, Shuffle } from "lucide-react";
 import { queryKeys } from "@/lib/query/keys";
@@ -9,6 +9,7 @@ import type {
   View,
   NodeSummary,
 } from "@/lib/api/miner";
+import { ExplorerSelect } from "./ExploreControls";
 import {
   Failure,
   Loading,
@@ -48,6 +49,7 @@ type TableProps = {
   api: MinerApi;
   view: View;
   total: number;
+  gridRef: Ref<HTMLDivElement>;
   open: (id: number) => void;
   refresh: () => void;
 };
@@ -86,30 +88,26 @@ export function NodeTable(props: TableProps) {
     retry: false,
   });
   const sample = audit.data;
+  const choices: [AuditLane | "", string][] = [["", "All executions"]];
+  for (const lane of Object.keys(samples) as AuditLane[]) {
+    if (lane !== "outcome" || view.kind === "trace")
+      choices.push([lane, samples[lane][0]]);
+  }
   return (
     <div className="mn-table-shell">
       <div className="mn-audit">
         <label>
           Review
-          <select
-            aria-label="Review sample"
+          <ExplorerSelect
+            name="Review sample"
             value={selection?.lane ?? ""}
-            onChange={(event) => {
-              const lane = event.target.value as AuditLane | "";
-              setSelection(lane ? { lane, seed: newSeed() } : undefined);
-            }}
-          >
-            <option value="">All executions</option>
-            {Object.entries(samples)
-              .filter(([id]) => id !== "outcome" || view.kind === "trace")
-              .map(([id, [name]]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-          </select>
+            choices={choices}
+            onChange={(lane) =>
+              setSelection(lane ? { lane, seed: newSeed() } : undefined)
+            }
+          />
         </label>
-        {selection ? (
+        {selection && (
           <>
             <button
               type="button"
@@ -128,12 +126,10 @@ export function NodeTable(props: TableProps) {
               }
             >
               {sample &&
-                `${num(sample.items.length)} of ${num(sample.population)} matching · no charge`}
+                `${num(sample.items.length)} of ${num(sample.population)} matching`}
             </span>
             <p>{samples[selection.lane][1]}</p>
           </>
-        ) : (
-          <span>Inspect existing results at no charge</span>
         )}
       </div>
       {selection && audit.isError ? (
@@ -159,19 +155,21 @@ function ExecutionGrid({
   api,
   view,
   total,
+  gridRef,
   open,
   refresh,
   sample,
 }: TableProps & { sample?: AuditSample }) {
   const result = useNodes(api, view, !sample);
-  const rows =
-    sample?.items ?? result.data?.pages.flatMap((page) => page.items) ?? [];
+  const rows = useMemo(
+    () =>
+      sample?.items ?? result.data?.pages.flatMap((page) => page.items) ?? [],
+    [sample, result.data],
+  );
   const [top, setTop] = useState(0);
   const [cursor, setCursor] = useState(0);
-  const area = useRef<HTMLDivElement>(null);
-  function key(e: KeyboardEvent, row: NodeSummary) {
-    const el = area.current;
-    if (!el) return;
+  function key(e: KeyboardEvent<HTMLDivElement>, row: NodeSummary) {
+    const el = e.currentTarget;
     const step = Math.max(1, Math.floor(el.clientHeight / height) - 1);
     const next = (
       {
@@ -214,7 +212,7 @@ function ExecutionGrid({
         role="grid"
         aria-label="Miner executions"
         aria-rowcount={(sample ? rows.length : total) + 1}
-        ref={area}
+        ref={gridRef}
         tabIndex={0}
         aria-activedescendant={
           rows[cursor] ? "mn-row-" + rows[cursor].id : undefined
@@ -297,8 +295,7 @@ function ExecutionGrid({
         <span>
           {sample
             ? `Review sample · ${num(rows.length)} selected`
-            : `${num(rows.length)} / ${num(total)} loaded`}{" "}
-          · ↑ ↓ move · Enter inspects
+            : `${num(rows.length)} / ${num(total)} loaded`}
         </span>
         {!sample && result.hasNextPage && (
           <button
