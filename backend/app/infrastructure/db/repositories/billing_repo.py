@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,8 +16,12 @@ from app.infrastructure.db.models import (
     UsageProjectModel,
     UsageRecordModel,
 )
+from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
 from app.registry.constants import SubscriptionPlan, SubscriptionStatus
 from app.registry.exceptions import ConflictError
+from app.registry.settings import settings
+
+_DEFAULT_PERIOD = timedelta(days=30)
 
 
 class BillingRepository:
@@ -42,7 +46,7 @@ class BillingRepository:
         """Create a new subscription for an organization."""
         now = datetime.now(timezone.utc)
         start = period_start or now
-        end = period_end or (now + timedelta(days=30))
+        end = period_end or (now + _DEFAULT_PERIOD)
         row = SubscriptionModel(
             org_id=org_id,
             plan=plan.value,
@@ -56,12 +60,58 @@ class BillingRepository:
         await self._session.flush()
         return self._to_subscription(row)
 
+    @staticmethod
+    def development_renewal(row: SubscriptionModel, now: datetime) -> Subscription | None:
+        """Project the same local window for read-only estimates and locked admission."""
+        if not (
+            settings.local_development
+            and row.plan == SubscriptionPlan.DEVELOPMENT
+            and row.status == SubscriptionStatus.ACTIVE
+            and row.canceled_at is None
+            and row.stripe_customer_id is None
+            and row.stripe_subscription_id is None
+            and row.current_period_end <= now
+        ):
+            return None
+        # Keep the original cadence without creating empty records for
+        # every 30-day period the server missed.
+        elapsed = (now - row.current_period_end) // _DEFAULT_PERIOD
+        renewal = BillingRepository._to_subscription(row)
+        renewal.current_period_start = row.current_period_end + elapsed * _DEFAULT_PERIOD
+        renewal.current_period_end = renewal.current_period_start + _DEFAULT_PERIOD
+        return renewal
+
+    async def ensure_development_period(self, org_id: UUID | ColumnElement[UUID]) -> None:
+        """Catch up an offline local installation before taking shared admission locks."""
+        if not settings.local_development:
+            return
+        now = datetime.now(timezone.utc)
+        # PostgreSQL rechecks the predicates after waiting for a concurrent
+        # renewal or plan change. Current periods never acquire a write lock.
+        due = await self._session.scalar(
+            select(SubscriptionModel)
+            .where(
+                SubscriptionModel.org_id == org_id,
+                SubscriptionModel.plan == SubscriptionPlan.DEVELOPMENT,
+                SubscriptionModel.current_period_end <= now,
+            )
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        if due is None or not (renewal := self.development_renewal(due, now)):
+            return
+        await DecisionLedger(self._session).check_close(due.org_id, due.current_period_start)
+        await self.advance_period(due.org_id, renewal.current_period_start, renewal.current_period_end)
+
     async def get_subscription_by_org(self, org_id: UUID, *, lock: bool = False) -> Subscription | None:
-        """Fetch the subscription for an organization."""
+        """Fetch the subscription, catching up expired local periods on first use."""
         stmt = select(SubscriptionModel).where(SubscriptionModel.org_id == org_id)
         if lock:
             stmt = stmt.with_for_update(key_share=True)
         row = (await self._session.execute(stmt.execution_options(populate_existing=True))).scalar_one_or_none()
+        if row and settings.local_development and self.development_renewal(row, datetime.now(timezone.utc)):
+            await self.ensure_development_period(org_id)
+            await self._session.refresh(row)
         return self._to_subscription(row) if row else None
 
     async def get_subscription_by_stripe_customer(self, stripe_customer_id: str) -> Subscription | None:
