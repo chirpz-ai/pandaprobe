@@ -8,10 +8,11 @@ import {
   Clock3,
   Map as MapIcon,
   Pickaxe,
-  RotateCcw,
   Table2,
   X,
 } from "lucide-react";
+import { Tooltip } from "@/components/ui/Tooltip";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { queryKeys } from "@/lib/query/keys";
 import { httpCode } from "@/lib/api/miner";
 import type {
@@ -28,8 +29,8 @@ import type {
 } from "@/lib/api/miner";
 import {
   Failure,
-  Loading,
   Segments,
+  compact,
   duration,
   labels,
   num,
@@ -37,22 +38,38 @@ import {
   stamp,
 } from "./shared";
 import { fitArea, HOME, type Camera } from "./geometry";
-import { ExploreControls, scorerFilter, Timeline } from "./ExploreControls";
+import {
+  ExploreControls,
+  ExplorerSelect,
+  ResetButton,
+  scorerFilter,
+  Timeline,
+} from "./ExploreControls";
 import { previousPeriod, since, throughDay, type Range } from "./windows";
-import { NodeTable } from "./NodeTable";
+import { NodeTable, useNodes } from "./NodeTable";
 import { AssessmentCoverage } from "./AssessmentCoverage";
 import { NodeDrawer } from "./NodeDrawer";
 import { Inbox } from "./Inbox";
 import {
+  tileQuery,
   useLiveViewport,
   usePublication,
   useRollingWindow,
 } from "./useLiveViewport";
 import type { MapProps } from "./Population";
 
+function MapPlaceholder() {
+  return (
+    <div className="mn-map" role="status">
+      <span className="sr-only">Loading map…</span>
+      <Skeleton className="m-3 h-3 w-32 motion-reduce:animate-none" />
+    </div>
+  );
+}
+
 const Population = dynamic(() => import("./Population"), {
   ssr: false,
-  loading: () => <Loading>Starting renderer…</Loading>,
+  loading: MapPlaceholder,
 });
 type Mode = "map" | "table" | "compare";
 type Props = {
@@ -120,14 +137,70 @@ function useIssues(api: MinerApi, view: View, lane?: InboxLane) {
   });
 }
 
+// Keep a single, project-local frame on screen while the requested filter
+// loads. All queries use the requested filter and its own snapshot together.
+function useFrame(
+  api: MinerApi,
+  filter: Filter,
+  data: Overview | undefined,
+  failed: boolean,
+  mode: Mode,
+  camera: Camera,
+  lane?: InboxLane,
+) {
+  const view = { ...filter, snapshot: data?.snapshot ?? "" };
+  const groups = useIssues(api, view, lane);
+  const issues = useMemo(
+    () => groups.data?.pages.flatMap((page) => page.items) ?? [],
+    [groups.data],
+  );
+  const [previous, setPrevious] = useState<{
+    filter: Filter;
+    view: View;
+    data: Overview;
+    issues: Issue[];
+  }>();
+  // Filter changes return to the home tile. Leave zoomed tile selection to
+  // the renderer, which knows the actual viewport bounds.
+  const changing = !!previous && previous.data !== data;
+  const warm = changing && !!data?.eligible && !failed;
+  const map = warm && mode === "map" && camera.zoom === HOME.zoom;
+  const tile = useQuery({ ...tileQuery(api, view, "0/0/0"), enabled: map });
+  const table = warm && mode === "table";
+  const nodes = useNodes(api, view, table);
+  const error =
+    failed ||
+    groups.isError ||
+    (map && tile.isError) ||
+    (table && nodes.isError);
+  const waiting =
+    !data ||
+    groups.isPending ||
+    (map && tile.isPending) ||
+    (table && nodes.isPending);
+  if (error && previous) setPrevious(undefined);
+  else if (
+    !error &&
+    data &&
+    !waiting &&
+    (changing || previous?.issues !== issues)
+  )
+    setPrevious({ filter, view, data, issues });
+  if (previous && waiting && !error)
+    return { ...previous, groups, refreshing: true };
+  return { filter, view, data, issues, groups, refreshing: false };
+}
+
 function Summary({
   data,
   filter,
   change,
+  refreshing,
 }: {
   data: Overview;
   filter: Filter;
   change: (f: Partial<Filter>) => void;
+  refreshing: boolean;
 }) {
   const figures: [string, number, Quality?][] = [
     ["Eligible", data.eligible],
@@ -138,32 +211,50 @@ function Summary({
     ["Unavailable", data.counts.unavailable, "unavailable"],
   ];
   if (data.counts.stale) figures.push(["Stale", data.counts.stale, "stale"]);
+  const queued = compact(data.queued);
+  const queuedExact = num(data.queued);
   return (
-    <div className="mn-ribbon">
+    <div className="mn-ribbon" inert={refreshing}>
       {figures.map(([label, n, q]) => {
         if (label === "Assessed")
           return <AssessmentCoverage key={label} data={data} />;
+        const count = compact(n);
+        const exact = num(n);
         const value = (
           <>
             <span>{label}</span>
-            <strong>{num(n)}</strong>
+            <strong>
+              <span aria-hidden="true">{count}</span>
+              <span className="sr-only">{exact}</span>
+            </strong>
           </>
         );
-        return q ? (
-          <button
-            className={"mn-figure mn-" + q}
+        return (
+          <Tooltip
+            className="mn-count-tooltip"
+            side="bottom"
             key={label}
-            aria-pressed={filter.quality === q}
-            onClick={() =>
-              change({ quality: filter.quality === q ? undefined : q })
-            }
+            content={`${exact} ${label.toLowerCase()}`}
           >
-            {value}
-          </button>
-        ) : (
-          <div className="mn-figure" key={label}>
-            {value}
-          </div>
+            {q ? (
+              <button
+                className={"mn-figure mn-" + q}
+                aria-pressed={filter.quality === q}
+                onClick={() =>
+                  change({ quality: filter.quality === q ? undefined : q })
+                }
+              >
+                {value}
+              </button>
+            ) : (
+              <div
+                className="mn-figure"
+                tabIndex={count === exact ? undefined : 0}
+              >
+                {value}
+              </div>
+            )}
+          </Tooltip>
         );
       })}
       <div className="mn-recency">
@@ -173,10 +264,18 @@ function Summary({
             ? "Last scan " + stamp(data.last_scan)
             : "Awaiting first scan"}
         </span>
-        <span>
-          <Clock3 size={12} />
-          Queue lag {duration(data.lag_seconds)} · {num(data.queued)} queued
-        </span>
+        <Tooltip
+          className="mn-count-tooltip"
+          side="bottom"
+          content={queuedExact + " queued"}
+        >
+          <span tabIndex={queued === queuedExact ? undefined : 0}>
+            <Clock3 size={12} />
+            Queue lag {duration(data.lag_seconds)} ·
+            <span aria-hidden="true">{queued} queued</span>
+            <span className="sr-only">{queuedExact} queued</span>
+          </span>
+        </Tooltip>
       </div>
     </div>
   );
@@ -200,25 +299,25 @@ function ComparePane({
   inspect: (node: number, view: View) => void;
 }) {
   const result = useOverview(props.api, filter);
-  const data = result.isError ? undefined : result.data;
-  const view = { ...filter, snapshot: data?.snapshot ?? "" };
-  const groups = useIssues(props.api, view);
+  const { data, view, issues, refreshing } = useFrame(
+    props.api,
+    filter,
+    result.data,
+    result.isError,
+    "map",
+    props.camera,
+  );
   const rate = data?.assessed ? data.counts.flagged / data.assessed : null;
   return (
-    <div className="mn-comparison">
+    <div className="mn-comparison" aria-busy={refreshing} inert={refreshing}>
       <div className="mn-between">
         {options && choose ? (
-          <select
-            aria-label={"Compare release " + heading}
+          <ExplorerSelect
+            name={"Compare release " + heading}
             value={heading}
-            onChange={(e) => choose(e.target.value)}
-          >
-            {options.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-          </select>
+            choices={options.map((v) => [v, v])}
+            onChange={choose}
+          />
         ) : (
           <div className="mn-period-label">
             <strong>{heading}</strong>
@@ -242,7 +341,7 @@ function ComparePane({
       {result.isError ? (
         <Failure error={result.error} retry={props.refresh} />
       ) : !data ? (
-        <Loading />
+        <MapPlaceholder />
       ) : data.eligible ? (
         <Population
           {...props}
@@ -252,7 +351,7 @@ function ComparePane({
           onSelect={undefined}
           onNode={(id) => inspect(id, view)}
           onIssue={(item) => openIssue(item, filter)}
-          issues={groups.data?.pages[0].items ?? []}
+          issues={issues}
         />
       ) : (
         <div className="mn-blank">No eligible executions in this cohort.</div>
@@ -293,18 +392,35 @@ export function Explorer({ api, status, refresh }: Props) {
   const played = step !== null ? trend[step] : null;
   const current = played ? throughDay(rootFilter, played.date) : rootFilter;
   const result = useOverview(api, current, !!played);
-  const data = played ? result.data : root.data;
-  const view = { ...current, snapshot: data?.snapshot ?? "" };
-  const groups = useIssues(api, view, lane === "active" ? undefined : lane);
-  const issues = useMemo(
-    () => groups.data?.pages.flatMap((page) => page.items) ?? [],
-    [groups.data],
+  const expired = root.isError || result.isError;
+  const {
+    data,
+    view,
+    issues,
+    groups,
+    refreshing,
+    filter: displayedFilter,
+  } = useFrame(
+    api,
+    current,
+    played ? result.data : root.data,
+    expired,
+    mode,
+    controller.camera,
+    lane === "active" ? undefined : lane,
   );
+  const timeline = played ? root.data : data;
   const chosen = issues.find((item) => item.id === issue);
   const extra = useQuery({
     queryKey: queryKeys.miner.view(api.scope, "issue", { ...view, id: issue }),
     queryFn: ({ signal }) => api.issue(view, issue!, signal),
-    enabled: !!(view.snapshot && issue && !chosen && !groups.isPending),
+    enabled: !!(
+      view.snapshot &&
+      issue &&
+      !chosen &&
+      !groups.isPending &&
+      !refreshing
+    ),
     retry: false,
   });
   const focus = chosen ?? extra.data;
@@ -372,7 +488,7 @@ export function Explorer({ api, status, refresh }: Props) {
     return () => window.clearTimeout(timer);
   }, [selection.data, selection.submittedAt]);
   useEffect(() => {
-    if (!play || !trend.length || !data) return;
+    if (!play || !trend.length || !data || refreshing) return;
     const timer = setTimeout(() => {
       if (step === null || step >= trend.length - 1) {
         setPlay(false);
@@ -380,7 +496,7 @@ export function Explorer({ api, status, refresh }: Props) {
       } else setStep(step + 1);
     }, 1350);
     return () => clearTimeout(timer);
-  }, [play, step, trend.length, data]);
+  }, [play, step, trend.length, data, refreshing]);
   function select(item?: Issue) {
     pendingFocus.current = undefined;
     if (!item && filter.issue) change({ issue: undefined });
@@ -476,7 +592,6 @@ export function Explorer({ api, status, refresh }: Props) {
       },
     );
   }
-  const expired = root.isError || result.isError;
   const o = root.data ?? data;
   const releases = o?.releases ?? [];
   const a = releases.includes(releaseA)
@@ -539,6 +654,114 @@ export function Explorer({ api, status, refresh }: Props) {
     onTable: table,
     refresh,
   };
+  const hasSelection = !!(
+    selection.data ||
+    selection.error ||
+    selection.isPending ||
+    filter.selection
+  );
+  const canReset = !!(filtered || issue || hasSelection);
+  // Keep lasso actions and error recovery accessible even without a map header.
+  const separateRow = hasSelection || expired || !data || extra.isError;
+  const breadcrumbs = canReset && (
+    <div className="mn-breadcrumbs">
+      {focus && (
+        <>
+          <ChevronRight size={13} />
+          <span>
+            {filter.issue ? "Isolated · " : ""}
+            {focus.label}
+          </span>
+        </>
+      )}
+      {filter.workflow && (
+        <button onClick={() => change({ workflow: undefined })}>
+          Workflow · {filter.workflow}
+          <X size={12} />
+        </button>
+      )}
+      {range === "custom" && filter.start && filter.end && (
+        <button
+          onClick={() => change({ start: since("7d"), end: undefined }, "7d")}
+        >
+          {stamp(filter.start)} – {stamp(filter.end)}
+          <X size={12} />
+        </button>
+      )}
+      {filter.spec && (
+        <button onClick={() => change(scorerFilter())}>
+          Policy {filter.policy_version} · {filter.spec.slice(0, 8)}{" "}
+          <X size={12} />
+        </button>
+      )}
+      {filter.quality && (
+        <button onClick={() => change({ quality: undefined })}>
+          {labels[filter.quality]} <X size={12} />
+        </button>
+      )}
+      {filter.metric && (
+        <button onClick={() => change({ metric: undefined })}>
+          {filter.metric.replaceAll("_", " ")} <X size={12} />
+        </button>
+      )}
+      {selection.isPending && <span role="status">Counting area…</span>}
+      {elapsed && !filter.selection && (
+        <button onClick={() => selection.reset()}>
+          Selection expired. Clear <X size={12} />
+        </button>
+      )}
+      {selection.data && !filter.selection && !elapsed && (
+        <>
+          <strong>
+            {num(selection.data.total)} selected ·{" "}
+            {num(selection.data.counts.flagged ?? 0)} flagged
+          </strong>
+          <button
+            className="mn-btn"
+            onClick={() =>
+              isolateArea(selection.data!.handle, selection.variables!.points)
+            }
+          >
+            Isolate selection
+          </button>
+          <button onClick={() => selection.reset()} aria-label="Clear lasso">
+            <X size={14} />
+          </button>
+        </>
+      )}
+      {filter.selection && (
+        <button onClick={clearArea}>
+          {areaExpired
+            ? "Clear selection"
+            : trackArea
+              ? "Live area · 2 min limit"
+              : "Selected area · 2 min limit"}{" "}
+          <X size={12} />
+        </button>
+      )}
+      {httpCode(selection.error) === 409 &&
+      data &&
+      selection.variables &&
+      !selection.variables.follow ? (
+        <>
+          <span role="status">The map changed while you selected.</span>
+          <button className="mn-btn" onClick={followOutline}>
+            Follow this area live
+          </button>
+          <button onClick={() => selection.reset()} aria-label="Clear lasso">
+            <X size={14} />
+          </button>
+        </>
+      ) : (
+        selection.error && <Failure error={selection.error} retry={reset} />
+      )}
+      {extra.isError && issue && (
+        <button onClick={() => select()}>
+          This issue is outside the current view. Clear <X size={12} />
+        </button>
+      )}
+    </div>
+  );
   return (
     <>
       <div className="mn-toolbar">
@@ -561,125 +784,9 @@ export function Explorer({ api, status, refresh }: Props) {
           change={change}
           reset={reset}
         />
+        <ResetButton reset={reset} disabled={!canReset} />
       </div>
-      {(filtered ||
-        issue ||
-        selection.data ||
-        selection.error ||
-        selection.isPending) && (
-        <div className="mn-breadcrumbs">
-          <button className="mn-link" onClick={reset}>
-            <RotateCcw size={12} />
-            Reset view
-          </button>
-          {focus && (
-            <>
-              <ChevronRight size={13} />
-              <span>
-                {filter.issue ? "Isolated · " : ""}
-                {focus.label}
-              </span>
-            </>
-          )}
-          {filter.workflow && (
-            <button onClick={() => change({ workflow: undefined })}>
-              Workflow · {filter.workflow}
-              <X size={12} />
-            </button>
-          )}
-          {range === "custom" && filter.start && filter.end && (
-            <button
-              onClick={() =>
-                change({ start: since("7d"), end: undefined }, "7d")
-              }
-            >
-              {stamp(filter.start)} – {stamp(filter.end)}
-              <X size={12} />
-            </button>
-          )}
-          {filter.spec && (
-            <button onClick={() => change(scorerFilter())}>
-              Policy {filter.policy_version} · {filter.spec.slice(0, 8)}{" "}
-              <X size={12} />
-            </button>
-          )}
-          {filter.quality && (
-            <button onClick={() => change({ quality: undefined })}>
-              {labels[filter.quality]} <X size={12} />
-            </button>
-          )}
-          {filter.metric && (
-            <button onClick={() => change({ metric: undefined })}>
-              {filter.metric.replaceAll("_", " ")} <X size={12} />
-            </button>
-          )}
-          {selection.isPending && <span role="status">Counting area…</span>}
-          {elapsed && !filter.selection && (
-            <button onClick={() => selection.reset()}>
-              Selection expired. Clear <X size={12} />
-            </button>
-          )}
-          {selection.data && !filter.selection && !elapsed && (
-            <>
-              <strong>
-                {num(selection.data.total)} selected ·{" "}
-                {num(selection.data.counts.flagged ?? 0)} flagged
-              </strong>
-              <button
-                className="mn-btn"
-                onClick={() =>
-                  isolateArea(
-                    selection.data!.handle,
-                    selection.variables!.points,
-                  )
-                }
-              >
-                Isolate selection
-              </button>
-              <button
-                onClick={() => selection.reset()}
-                aria-label="Clear lasso"
-              >
-                <X size={14} />
-              </button>
-            </>
-          )}
-          {filter.selection && (
-            <button onClick={clearArea}>
-              {areaExpired
-                ? "Clear selection"
-                : trackArea
-                  ? "Live area · 2 min limit"
-                  : "Selected area · 2 min limit"}{" "}
-              <X size={12} />
-            </button>
-          )}
-          {httpCode(selection.error) === 409 &&
-          data &&
-          selection.variables &&
-          !selection.variables.follow ? (
-            <>
-              <span role="status">The map changed while you selected.</span>
-              <button className="mn-btn" onClick={followOutline}>
-                Follow this area live
-              </button>
-              <button
-                onClick={() => selection.reset()}
-                aria-label="Clear lasso"
-              >
-                <X size={14} />
-              </button>
-            </>
-          ) : (
-            selection.error && <Failure error={selection.error} retry={reset} />
-          )}
-          {extra.isError && issue && (
-            <button onClick={() => select()}>
-              This issue is outside the current view. Clear <X size={12} />
-            </button>
-          )}
-        </div>
-      )}
+      {separateRow && breadcrumbs}
       {areaExpired ? (
         <div className="mn-empty" role="status">
           <h3>This selection expired</h3>
@@ -699,12 +806,46 @@ export function Explorer({ api, status, refresh }: Props) {
           retry={filter.selection ? reset : refresh}
         />
       ) : !data ? (
-        <Loading>Loading coverage…</Loading>
+        <>
+          <div className="mn-ribbon" aria-hidden="true">
+            {Array.from({ length: 7 }, (_, i) => (
+              <Skeleton
+                key={i}
+                className="my-2 h-3 w-20 max-w-full motion-reduce:animate-none"
+              />
+            ))}
+          </div>
+          <div className="mn-workspace">
+            <div className="mn-explorer">
+              <div className="mn-visual-head">
+                <Skeleton className="h-3 w-24 motion-reduce:animate-none" />
+              </div>
+              <MapPlaceholder />
+            </div>
+            <div className="mn-inbox">
+              <Skeleton className="m-4 h-3 w-24 motion-reduce:animate-none" />
+            </div>
+          </div>
+        </>
       ) : (
         <>
-          <Summary data={data} filter={filter} change={change} />
+          <Summary
+            data={data}
+            filter={view}
+            change={change}
+            refreshing={refreshing}
+          />
           {updates.isError && <Failure error={updates.error} retry={refresh} />}
-          <div className={"mn-workspace mn-view-" + mode}>
+          {refreshing && (
+            <span role="status" className="sr-only">
+              Updating results…
+            </span>
+          )}
+          <div
+            className={"mn-workspace mn-view-" + mode}
+            aria-busy={refreshing}
+            inert={refreshing}
+          >
             <div className="mn-explorer">
               <div className="mn-visual-head">
                 <div className="mn-row">
@@ -721,19 +862,20 @@ export function Explorer({ api, status, refresh }: Props) {
                     </span>
                   )}
                 </div>
+                {!separateRow && breadcrumbs}
                 {mode === "compare" && (
-                  <select
-                    aria-label="Compare by"
+                  <ExplorerSelect<"releases" | "time">
+                    name="Compare by"
                     value={comparison}
-                    onChange={(e) => {
-                      const kind = e.target.value as "releases" | "time";
+                    choices={[
+                      ["releases", "Releases"],
+                      ["time", "Previous period"],
+                    ]}
+                    onChange={(kind) => {
                       setComparison(kind);
                       change(kind === "releases" ? { release: undefined } : {});
                     }}
-                  >
-                    <option value="releases">Releases</option>
-                    <option value="time">Previous period</option>
-                  </select>
+                  />
                 )}
                 <Segments<Mode>
                   name="View"
@@ -796,7 +938,7 @@ export function Explorer({ api, status, refresh }: Props) {
                     <ComparePane
                       props={map}
                       {...compareProps}
-                      filter={{ ...current, release: a }}
+                      filter={{ ...displayedFilter, release: a }}
                       heading={a}
                       choose={setReleaseA}
                       options={releases.filter((r) => r !== b)}
@@ -804,7 +946,7 @@ export function Explorer({ api, status, refresh }: Props) {
                     <ComparePane
                       props={map}
                       {...compareProps}
-                      filter={{ ...current, release: b }}
+                      filter={{ ...displayedFilter, release: b }}
                       heading={b}
                       choose={setReleaseB}
                       options={releases.filter((r) => r !== a)}
@@ -837,15 +979,11 @@ export function Explorer({ api, status, refresh }: Props) {
                         ? "Settled conversations appear here when session checks are enabled."
                         : "Your map will fill as new task traces arrive. Unassessed work stays separate from passed checks."}
                   </p>
-                  {filtered && (
-                    <button className="mn-btn" onClick={reset}>
-                      Reset view
-                    </button>
-                  )}
+                  {filtered && <ResetButton reset={reset} />}
                 </div>
               ) : mode === "table" ? (
                 <NodeTable
-                  key={view.kind}
+                  key={JSON.stringify(displayedFilter)}
                   api={api}
                   view={view}
                   total={data.eligible}
@@ -878,8 +1016,8 @@ export function Explorer({ api, status, refresh }: Props) {
               )}
               {!filter.selection && !byTime && (
                 <Timeline
-                  steps={trend}
-                  scorers={root.data?.scorers ?? []}
+                  steps={timeline?.trend ?? []}
+                  scorers={timeline?.scorers ?? []}
                   step={step}
                   play={play}
                   seek={(n) => {
@@ -905,7 +1043,7 @@ export function Explorer({ api, status, refresh }: Props) {
                 }}
                 view={view}
                 issues={issues}
-                loading={groups.isPending}
+                loading={!refreshing && groups.isPending}
                 error={groups.error}
                 next={
                   groups.hasNextPage ? () => groups.fetchNextPage() : undefined
