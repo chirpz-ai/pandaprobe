@@ -24,6 +24,7 @@ services:
     env_file:
       - ./backend/.env.${APP_ENV:-development}
     environment:
+      - MINER_DIGEST_KEY=
       - APP_ENV=${APP_ENV:-development}
       - GOOGLE_APPLICATION_CREDENTIALS=/home/appuser/.config/gcloud/application_default_credentials.json
     healthcheck:
@@ -62,6 +63,7 @@ services:
     env_file:
       - ./backend/.env.${APP_ENV:-development}
     environment:
+      - MINER_DIGEST_KEY=
       - APP_ENV=${APP_ENV:-development}
       - GOOGLE_APPLICATION_CREDENTIALS=/home/appuser/.config/gcloud/application_default_credentials.json
     restart: on-failure
@@ -92,12 +94,57 @@ services:
     env_file:
       - ./backend/.env.${APP_ENV:-development}
     environment:
+      - MINER_DIGEST_KEY=
       - APP_ENV=${APP_ENV:-development}
     restart: on-failure
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+    networks:
+      - pandaprobe
+
+  # Starts with the stack. Only this worker can dispatch Miner requests.
+  miner:
+    build:
+      context: ./backend
+      args:
+        APP_ENV: ${APP_ENV:-development}
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/logs:/app/logs
+    command: ["/app/.venv/bin/python", "-m", "app.infrastructure.queue.miner"]
+    env_file:
+      - ./backend/.env.${APP_ENV:-development}
+    environment:
+      - APP_ENV=${APP_ENV:-development}
+      - PORT=8080
+      - POSTGRES_POOL_SIZE=4
+      - POSTGRES_MAX_OVERFLOW=0
+      - LITELLM_LOCAL_MODEL_COST_MAP=True
+      # Keep unrelated service credentials out of the decision worker.
+      - STRIPE_SECRET_KEY=
+      - STRIPE_WEBHOOK_SECRET=
+      - SUPABASE_KEY=
+      - OPENAI_API_KEY=
+      - ANTHROPIC_API_KEY=
+      - GOOGLE_APPLICATION_CREDENTIALS=
+      - POSTHOG_API_KEY=
+      - RESEND_API_KEY=
+      - ATTIO_API_KEY=
+    cpus: 2
+    mem_limit: 2g
+    restart: on-failure
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      app:
         condition: service_healthy
     networks:
       - pandaprobe
