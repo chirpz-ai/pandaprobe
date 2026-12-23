@@ -19,7 +19,6 @@ export default function MinerPage() {
       key={org + "/" + currentProject.id}
       org={org}
       project={currentProject.id}
-      name={currentProject.name}
     />
   );
 }
