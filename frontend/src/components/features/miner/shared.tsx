@@ -1,7 +1,17 @@
 import { useEffect, useState, type ReactNode, type CSSProperties } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  Route,
+  FileSearch,
+  ListChecks,
+  ListTree,
+  Scale,
+  MessageCircleWarning,
+  ShieldAlert,
+  AlignLeft,
+  Gauge,
+  Brain,
   BookOpen,
   Braces,
   CheckCheck,
@@ -11,6 +21,7 @@ import {
   MessagesSquare,
   Wrench,
 } from "lucide-react";
+import { metricBits } from "@/lib/constants/minerMetrics";
 import { queryKeys } from "@/lib/query/keys";
 import {
   minerError,
@@ -26,45 +37,87 @@ export const family = {
     name: "Task Completion",
     icon: CheckCheck,
     color: "#ff8277",
-    light: "#b83d37",
-    bit: 2,
   },
   argument_correctness: {
     name: "Argument Correctness",
     icon: Braces,
     color: "#ff9e59",
-    light: "#ac4e0b",
-    bit: 4,
   },
   tool_correctness: {
     name: "Tool Correctness",
     icon: Wrench,
     color: "#f2c357",
-    light: "#8c6205",
-    bit: 16,
   },
   faithfulness: {
     name: "Faithfulness",
     icon: BookOpen,
     color: "#b095ff",
-    light: "#7951c7",
-    bit: 8,
   },
   answer_relevancy: {
     name: "Answer Relevancy",
     icon: MessageCircle,
     color: "#53ceeb",
-    light: "#08798c",
-    bit: 1,
   },
   conversation_completeness: {
     name: "Conversation Completeness",
     icon: MessagesSquare,
     color: "#77d9ad",
-    light: "#147255",
-    bit: 32,
   },
-} as const;
+  step_efficiency: {
+    name: "Step Efficiency",
+    icon: Route,
+    color: "#ffac91",
+  },
+  contextual_relevancy: {
+    name: "Contextual Relevancy",
+    icon: FileSearch,
+    color: "#d397f8",
+  },
+  plan_quality: {
+    name: "Plan Quality",
+    icon: ListChecks,
+    color: "#82b3ff",
+  },
+  plan_adherence: {
+    name: "Plan Adherence",
+    icon: ListTree,
+    color: "#89d8ca",
+  },
+  bias: { name: "Bias", icon: Scale, color: "#f9afca" },
+  toxicity: {
+    name: "Toxicity",
+    icon: MessageCircleWarning,
+    color: "#f68baf",
+  },
+  pii_leakage: {
+    name: "PII Leakage",
+    icon: ShieldAlert,
+    color: "#fc9384",
+  },
+  summarization: {
+    name: "Summarization",
+    icon: AlignLeft,
+    color: "#99c5ef",
+  },
+  confidence: {
+    name: "Confidence",
+    icon: Gauge,
+    color: "#c7d57a",
+  },
+  knowledge_retention: {
+    name: "Knowledge Retention",
+    icon: Brain,
+    color: "#e5a3ff",
+  },
+  turn_relevancy: {
+    name: "Turn Relevancy",
+    icon: MessagesSquare,
+    color: "#7cbfff",
+  },
+} as const satisfies Record<
+  Metric,
+  { name: string; icon: typeof Wrench; color: string }
+>;
 export const metrics = Object.keys(family) as Metric[];
 export const labels: Record<Quality, string> = {
   waiting: "Waiting",
@@ -75,7 +128,7 @@ export const labels: Record<Quality, string> = {
   stale: "Stale",
 };
 export const byMask = (mask: number) =>
-  metrics.filter((m) => !!(family[m].bit & mask));
+  metrics.filter((m) => !!(metricBits[m] & mask));
 export const num = (value: number) => value.toLocaleString("en-US");
 export const compact = (n: number) =>
   n < 10000
@@ -117,8 +170,7 @@ export const duration = (sec: number) =>
 export const readable = (v: string) => v.replaceAll("_", " ");
 export const colors = (metric: Metric) =>
   ({
-    "--tone-dark": family[metric].color,
-    "--tone-light": family[metric].light,
+    "--tone": family[metric].color,
   }) as CSSProperties;
 
 export function MetricIcon({
@@ -168,7 +220,7 @@ export function Failure({
       <AlertTriangle aria-hidden size={15} />
       <span>{minerError(error)}</span>
       {retry && (
-        <button className="mn-btn" onClick={retry}>
+        <button type="button" className="mn-btn" onClick={retry}>
           Refresh
         </button>
       )}
@@ -240,10 +292,6 @@ export function useEstimate(
     queryKey: queryKeys.miner.view(api.scope, "estimate", request),
     queryFn: ({ signal }) => api.estimate(request, signal),
     enabled: valid && payload === settled,
-    // Keep the editable example fields mounted through the debounce. A
-    // previous response must never unlock approval or a history submission.
-    placeholderData:
-      request.example_traces === undefined ? undefined : keepPreviousData,
     retry: false,
     staleTime: 15000,
   });
@@ -252,7 +300,6 @@ export function useEstimate(
     ready: !!(
       valid &&
       query.data?.estimate_id &&
-      !query.isPlaceholderData &&
       payload === settled &&
       !query.isFetching &&
       !query.isError
