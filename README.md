@@ -44,6 +44,7 @@ PandaProbe is an open source agent engineering platform for tracing, evaluating,
 
 - **Trace** captures model calls, tool use, inputs, outputs, errors, latency, and usage. Group related executions into sessions to follow a conversation or task. [Tracing quickstart](https://docs.pandaprobe.com/tracing/get-started/quickstart).
 - **Evaluate** measures the quality of traces and sessions, records programmatic scores, and identifies failures that need attention. [Evaluation quickstart](https://docs.pandaprobe.com/evaluation/get-started/quickstart).
+- **Miner** continuously checks eligible executions in an opted-in project and groups suspected failures for review. The worker starts with the stack. A project owner or admin activates scans after reviewing the forecast and data sharing terms. [View the map](docs/assets/miner/population.webp) · [Miner guide](docs/miner/get-started.mdx) · [Self-hosting and operations](docs/miner/operations.mdx).
 - **Reflect** brings failure evidence back to your agent through a persistent rule filesystem. The agent proposes reusable guidance; independent validation tests changes before accepting them as shared rules for future runs. [Reflect quickstart](https://docs.pandaprobe.com/reflect/quickstart).
 
 Python and TypeScript SDKs connect to supported agent frameworks and model providers while preserving your existing agent, tools, and application logic. Start with tracing, add evaluations suited to your task, and enable Reflect when you have reproducible cases and outcome checks.
@@ -100,7 +101,8 @@ sequenceDiagram
     participant DB as 🗄️ PostgreSQL
     participant Redis as 📮 Redis
     participant Worker as ⚙️ Celery Worker
-    participant LLM as 🤖 LLM Engine (LiteLLM)
+    participant Miner as ⛏️ Miner Worker
+    participant LLM as 🤖 LLM Engine
 
     Note over Client,API: Management Plane (Bearer token)
     Client->>API: Authorization: Bearer <idp_token>
@@ -133,9 +135,17 @@ sequenceDiagram
     Eval->>Redis: Enqueue eval job
     Redis-->>Client: 202 Accepted
     Redis->>Worker: Pick up job
-    Worker->>LLM: LLM-as-a-judge call
+    Worker->>LLM: Generative evaluation via LiteLLM
     LLM-->>Worker: Verdict + score
     Worker->>DB: Persist evaluation result
+
+    opt Miner active for this project
+        Miner->>DB: Lease an eligible trace or settled session
+        Miner->>Redis: Reserve provider capacity
+        Miner->>LLM: Ask bundled questions via LiteLLM System One
+        LLM-->>Miner: Validated probabilities and usage
+        Miner->>DB: Publish results and settle one event
+    end
 ```
 
 ## Services
@@ -146,6 +156,7 @@ sequenceDiagram
 | **app** | FastAPI application server | 8000 |
 | **worker** | Celery background worker | — |
 | **beat** | Celery Beat scheduler | — |
+| **miner** | Dedicated continuous evaluation worker for activated projects | — |
 | **postgres** | PostgreSQL 16 | 5432 |
 | **redis** | Redis 7 (broker + cache) | 6379 |
 
