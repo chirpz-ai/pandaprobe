@@ -29,10 +29,11 @@ from app.infrastructure.db.models import (
     TraceModel as Trace,
     UsageRecordModel as Record,
 )
+from app.infrastructure.db.repositories.billing_repo import BillingRepository
 from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
 from app.registry.constants import MembershipRole
 from app.registry.exceptions import AuthorizationError, ConflictError
-from app.registry.settings import Environment, settings
+from app.registry.settings import settings
 
 
 # Disjoint ingestion (0–15), erasure (16), and publication (17–32) clocks
@@ -127,9 +128,7 @@ def _subscription(project: UUID):
 
 def _entitled_pricing(sub: Subscription, pricing: dict | None) -> dict:
     pricing = pricing or plan_pricing(sub.plan)
-    if not entitled(
-        sub.plan, sub.status, local=settings.APP_ENV == Environment.DEVELOPMENT, pooled="included_events" in pricing
-    ):
+    if not entitled(sub.plan, sub.status, local=settings.local_development, pooled="included_events" in pricing):
         raise AuthorizationError(
             "Miner requires an active Startup or Enterprise shared-event subscription or local Development."
         )
@@ -142,6 +141,9 @@ class PeriodTransition(ConflictError):
 
 async def subscription(db: AsyncSession, project: UUID, *, lock: bool = False) -> tuple[Subscription, dict]:
     """Resolve ownership, effective price snapshot and status on every access. No Redis entitlement cache."""
+    if lock and settings.local_development:
+        org = select(ProjectModel.org_id).where(ProjectModel.id == project).scalar_subquery()
+        await BillingRepository(db).ensure_development_period(org)
     stmt = _subscription(project)
     if lock:
         # Serialize admission and publication against project deletion
@@ -181,6 +183,10 @@ async def verify_access(
         .add_columns(MembershipModel.role)
     )
     if write:
+        # Renew before the shared command fence, never by upgrading it
+        # concurrently with another administrator.
+        if settings.local_development:
+            await BillingRepository(db).ensure_development_period(org)
         stmt = stmt.with_for_update(read=True, of=[Subscription, ProjectModel, MembershipModel])
     expected = version if version is not None else erasure
     if expected is not None:
