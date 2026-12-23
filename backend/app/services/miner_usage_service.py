@@ -20,6 +20,7 @@ from app.infrastructure.db.models import (
     MinerPolicyModel as Miner,
     MinerTargetModel as Target,
 )
+from app.infrastructure.db.repositories.billing_repo import BillingRepository
 from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
 from app.infrastructure.db.repositories.miner_forecast_repo import sample
 from app.infrastructure.db.repositories.miner_repo import subscription
@@ -37,9 +38,15 @@ class MinerUsage:
         self.usage = UsageService(redis, db)
         self.ledger = DecisionLedger(db)
 
+    async def _terms(self):
+        # Dashboard snapshots are read-only. The first writer opens this
+        # exact window under lock and rechecks the approved estimate ID.
+        sub, pricing = await subscription(self.db, self.project)
+        return BillingRepository.development_renewal(sub, datetime.now(UTC)) or sub, pricing
+
     async def estimate(self, request: Estimate) -> dict:
         """Price a prospective change using seven full UTC days or a labeled volume example."""
-        sub, pricing = await subscription(self.db, self.project)
+        sub, pricing = await self._terms()
         balance = await self.ledger.balance(self.project, sub)
         return await self._forecast(request, sub, pricing, balance)
 
@@ -96,7 +103,7 @@ class MinerUsage:
 
     async def actual(self, origin: str | None = None) -> dict:
         """Break down the same settled events by day, kind and origin without summing twice."""
-        sub, pricing = await subscription(self.db, self.project)
+        sub, pricing = await self._terms()
         miner = await self.db.get(Miner, self.project)
         p = Policy.model_validate(miner.policy) if miner and miner.policy else Policy(uncapped=True)
         balance = await self.ledger.balance(self.project, sub)
