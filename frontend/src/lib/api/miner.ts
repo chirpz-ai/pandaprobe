@@ -1,5 +1,6 @@
 /** Management-plane contracts for Miner. All requests are fenced to their originating project. */
 import axios from "axios";
+import type { Metric } from "../constants/minerMetrics";
 import { client, extractErrorMessage } from "./client";
 
 export type Scope = { org: string; project: string };
@@ -11,13 +12,7 @@ export type Quality =
   | "unavailable"
   | "waiting"
   | "stale";
-export type Metric =
-  | "task_completion"
-  | "answer_relevancy"
-  | "tool_correctness"
-  | "argument_correctness"
-  | "faithfulness"
-  | "conversation_completeness";
+export type { Metric } from "../constants/minerMetrics";
 export type State =
   | "DISABLED"
   | "RUNNING"
@@ -66,16 +61,10 @@ export type Status = {
   pending: number;
   deferred: number;
   oldest_deferred_at: string | null;
-  enabled: boolean;
   can_manage: boolean;
   recomputing: boolean;
   requires_approval: boolean;
-  dispatch:
-    | "ready"
-    | "configuration_error"
-    | "egress_disabled"
-    | "worker_offline"
-    | "unknown";
+  dispatch: "ready" | "configuration_error" | "worker_offline" | "unknown";
   organization_throughput: {
     requests_per_minute: number;
     input_tokens_per_minute: number;
@@ -84,6 +73,8 @@ export type Status = {
 };
 export type MetricDefinition = {
   metric_name: Metric;
+  automatic: boolean;
+  guidance: string;
   scope: Kind;
   threshold: number;
   requires: string[];
@@ -164,15 +155,12 @@ export type Filter = {
   spec?: string;
   policy_version?: number;
   provider_revision?: string;
-  adapter?: string;
   workflow?: string;
 };
 export type View = Filter & { snapshot: string };
 export type Scorer = {
   model: string | null;
-  epoch: string | null;
   provider_revision: string | null;
-  adapter: string;
   policy_version: number;
   spec: string;
   extractor: string | null;
@@ -378,7 +366,9 @@ export type MetricResult = {
     type: string;
     instructions: string;
     weight: number;
-    levels?: string[];
+    levels?: string[] | null;
+    order?: string[] | null;
+    options?: Record<string, number | null> | null;
     probabilities: number[];
     confidence: number;
     credit: number | null;
@@ -401,8 +391,7 @@ export type NodeDetail = Omit<
   } | null;
   skipped: Partial<Record<Metric, string>>;
   model?: string;
-  provider_revision?: string;
-  adapter?: string;
+  provider_revision?: string | null;
   assessment_generation?: number;
   policy_revision?: number;
   assessed_at?: string;
@@ -426,6 +415,7 @@ export type NodeDetail = Omit<
     handle: string;
     trace_id: string;
     span_id?: string;
+    span_kind?: string;
     parent_id?: string;
     field: string;
     turn?: number;
@@ -521,7 +511,7 @@ export type Changes = {
   invalidate: string[];
 };
 
-const base = "/v1/miner";
+const base = "/miner";
 const uid = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
     n.toString(16).padStart(2, "0"),
