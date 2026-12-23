@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -9,12 +9,9 @@ import {
   CircleStop,
   ChartNoAxesColumn,
   LockKeyhole,
-  Moon,
-  Orbit,
   Pause,
   Play,
   Settings2,
-  Sun,
 } from "lucide-react";
 import { FormDialog } from "@/components/common/FormDialog";
 import { useToast } from "@/components/providers/ToastProvider";
@@ -33,41 +30,10 @@ import { Configuration } from "./Configuration";
 import { Usage } from "./Usage";
 import { Explorer } from "./Explorer";
 
-const themeKey = "pp:miner:theme";
-function subscribe(listener: () => void) {
-  window.addEventListener("miner-theme", listener);
-  window.addEventListener("storage", listener);
-  return () => {
-    window.removeEventListener("miner-theme", listener);
-    window.removeEventListener("storage", listener);
-  };
-}
-let transientTheme: boolean | undefined;
-function storedTheme() {
-  if (transientTheme !== undefined) return transientTheme;
-  try {
-    return localStorage.getItem(themeKey) === "light";
-  } catch {
-    return false;
-  }
-}
-function switchTheme() {
-  const light = !storedTheme();
-  try {
-    localStorage.setItem(themeKey, light ? "light" : "dark");
-    transientTheme = undefined;
-  } catch {
-    // Storage can be denied or full. Keep the switch usable in this tab.
-    transientTheme = light;
-  }
-  window.dispatchEvent(new Event("miner-theme"));
-}
-
-export function Miner({ org, project, name }: Scope & { name: string }) {
+export function Miner({ org, project }: Scope) {
   const api = useMemo(() => minerApi({ org, project }), [org, project]);
   const qc = useQueryClient();
   const { toast } = useToast();
-  const light = useSyncExternalStore(subscribe, storedTheme, () => false);
   const [section, setSection] = useState<"explore" | "configure" | "usage">(
     "explore",
   );
@@ -186,10 +152,7 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
     <button
       type="button"
       className="mn-btn mn-action"
-      disabled={
-        busy ||
-        ((!state.enabled || state.requires_approval) && !live && !blocked)
-      }
+      disabled={busy || (state.requires_approval && !live && !blocked)}
       onClick={() =>
         command(
           live || blocked
@@ -212,11 +175,7 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
   );
 
   return (
-    <section
-      className="miner ph-no-capture"
-      aria-label="Miner"
-      data-theme={light ? "light" : "dark"}
-    >
+    <section className="miner ph-no-capture" aria-label="Miner">
       <div className="mn-titlebar">
         <div className="mn-row">
           {section !== "explore" && activated && (
@@ -228,17 +187,18 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
               <ArrowLeft size={16} />
             </button>
           )}
-          <h1>Miner</h1>
+          <h1 className="text-lg font-mono text-primary">Miner</h1>
           {activated && state && (
             <span className={"mn-state mn-state-" + state.state}>
               <i />
               {state.state[0] + state.state.slice(1).toLowerCase()}
             </span>
           )}
-          <span className="mn-project" title={name}>
-            {name}
-          </span>
-          {activated && <span className="mn-mode">{state?.policy?.mode}</span>}
+          {activated && state?.policy && (
+            <span className="mn-mode">
+              {state.policy.mode === "automatic" ? "Default" : "Custom"}
+            </span>
+          )}
         </div>
         <div className="mn-actions">
           {activated && section !== "usage" && (
@@ -254,24 +214,17 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
                   <span>
                     / {meter.cap === null ? "Uncapped" : num(meter.cap)} events
                   </span>
-                  <span>
-                    +{usd(meter.forecast.incremental_overage)}{" "}
-                    {meter.forecast.example ? "example" : "est."}
-                  </span>
+                  {!meter.forecast.example && (
+                    <span className="mn-overage">
+                      +{usd(meter.forecast.incremental_overage)} est.
+                    </span>
+                  )}
                 </>
               ) : (
                 "Usage"
               )}
             </button>
           )}
-          <button
-            className="mn-ghost"
-            onClick={switchTheme}
-            title="Switch Miner theme"
-            aria-label={light ? "Use dark mode" : "Use light mode"}
-          >
-            {light ? <Moon size={15} /> : <Sun size={15} />}
-          </button>
           {state?.can_manage && activated && !configuring && (
             <button
               className="mn-btn"
@@ -305,15 +258,7 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
         )
       ) : (
         <>
-          {!state.enabled && (
-            <div className="mn-warning" role="status">
-              <Orbit size={15} />
-              Miner is disabled on this deployment. Ask an operator to enable
-              capture and start the worker.
-            </div>
-          )}
-          {state.enabled &&
-            state.dispatch &&
+          {state.dispatch &&
             state.dispatch !== "ready" &&
             (live || !activated || blocked) && (
               <div className="mn-warning" role="status">
@@ -321,10 +266,8 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
                 <span>
                   {
                     {
-                      egress_disabled:
-                        "Provider requests are disabled on this deployment. Scans will wait until an operator enables them.",
                       configuration_error:
-                        "The Miner worker needs configuration. Contact your operator to restore scanning.",
+                        "Scans are waiting for worker configuration. Ask your operator to check the Gemini key, Miner digest key and decision model.",
                       worker_offline:
                         "No Miner worker has reported in the last 90 seconds. Scans may be delayed.",
                       unknown:
@@ -444,12 +387,7 @@ export function Miner({ org, project, name }: Scope & { name: string }) {
               !usage.isError && <Loading />
             )
           ) : (
-            <Explorer
-              api={api}
-              light={light}
-              status={state}
-              refresh={refresh}
-            />
+            <Explorer api={api} status={state} refresh={refresh} />
           )}
           {configuring &&
             activated &&
