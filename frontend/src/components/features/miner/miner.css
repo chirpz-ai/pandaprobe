@@ -1,7 +1,7 @@
 /* Dashboard surfaces with dedicated colors for the population map. */
 .miner {
-  --base: #141414;
-  --panel: #191919;
+  --base: var(--color-bg);
+  --panel: var(--color-surface);
   --elevated: #222;
   --line: #333436;
   --hairline: #2a2b2d;
@@ -12,8 +12,6 @@
   --live: #80dfbb;
   --alert: #ff877a;
   --caution: #f5c664;
-  --map: #111315;
-  --grid: #26292c;
   --sky: #6bd1ed;
   --shadow: rgba(0, 0, 0, 0.35);
   --sans: var(--font-geist-sans), sans-serif;
@@ -130,16 +128,6 @@
 .mn-actions {
   flex-wrap: wrap;
   gap: 6px;
-}
-.mn-mode {
-  font-size: var(--text-xs);
-  color: var(--soft);
-  max-width: 180px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
 }
 .mn-state,
 .mn-result {
@@ -936,7 +924,6 @@ main:has(> .miner > .mn-setup) {
   .mn-titlebar > .mn-row {
     gap: 7px;
   }
-  .mn-mode,
   .mn-meter span {
     display: none;
   }
@@ -966,9 +953,31 @@ main:has(> .miner > .mn-setup) {
   }
 }
 
-/* Shared cohort controls and operational bar */
+/* Active Miner toolbar */
+.miner:has(> .mn-toolbar) {
+  gap: 10px;
+  &
+    :is(
+      .mn-titlebar,
+      .mn-toolbar,
+      .mn-breadcrumbs,
+      .mn-ribbon,
+      .mn-visual-head,
+      .mn-inbox-head,
+      .mn-playback
+    ) {
+    --sky: var(--color-brand-blue);
+  }
+  & > .mn-titlebar {
+    padding-bottom: 2px;
+    gap: 6px;
+  }
+  & > .mn-titlebar .mn-btn {
+    min-height: 30px;
+    padding: 5px 9px;
+  }
+}
 .mn-toolbar,
-.mn-controlset,
 .mn-breadcrumbs,
 .mn-visual-head,
 .mn-legend,
@@ -979,17 +988,45 @@ main:has(> .miner > .mn-setup) {
   align-items: center;
   gap: 8px;
 }
-.mn-toolbar,
-.mn-controlset,
-.mn-breadcrumbs {
-  flex-wrap: wrap;
-}
 .mn-toolbar {
-  justify-content: space-between;
-  gap: 10px;
-}
-.mn-controlset {
   gap: 6px;
+}
+.miner .mn-reset {
+  flex: none;
+  font: var(--text-xs) / 1.25 var(--mono);
+}
+.mn-reset:disabled {
+  visibility: hidden;
+}
+.mn-toolbar > .mn-btn {
+  min-height: 30px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+}
+.miner .mn-toolbar > .mn-btn:not(.mn-connections) {
+  font-family: var(--mono);
+  font-weight: 400;
+}
+.mn-toolbar .mn-explorer-select > span {
+  flex: 1;
+  text-align: left;
+}
+.mn-toolbar > .mn-segments {
+  margin-right: 6px;
+}
+:is(.mn-toolbar, .mn-visual-head) .mn-segments {
+  min-height: 30px;
+}
+.miner :is(.mn-toolbar, .mn-visual-head) .mn-segments button {
+  padding: 3px 9px;
+  min-height: 24px;
+}
+.miner .mn-explorer-select {
+  font: var(--text-xs)/1.3 var(--mono);
+  max-width: 12rem;
+}
+.mn-filters .mn-explorer-select {
+  max-width: 100%;
 }
 .mn-period-options {
   display: grid;
@@ -1011,38 +1048,7 @@ main:has(> .miner > .mn-setup) {
   min-width: 0;
   width: 100%;
 }
-.mn-select {
-  position: relative;
-  display: inline-flex;
-  gap: 7px;
-  align-items: center;
-  min-height: 32px;
-  padding-inline: 9px;
-  cursor: pointer;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  font-size: var(--text-xs);
-}
-.mn-select select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  opacity: 0;
-}
-.mn-select:focus-within {
-  outline: 2px solid var(--sky);
-}
-.mn-select svg {
-  color: var(--soft);
-}
-.mn-select span {
-  max-width: 126px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.mn-connections span {
+.mn-switch-track {
   width: 23px;
   height: 13px;
   background: var(--line);
@@ -1059,7 +1065,7 @@ main:has(> .miner > .mn-setup) {
   background: var(--soft);
   transition: transform 0.2s;
 }
-.mn-connections[aria-checked="true"] span {
+.mn-connections[aria-checked="true"] .mn-switch-track {
   background: var(--live);
 }
 .mn-connections[aria-checked="true"] i {
@@ -1070,6 +1076,7 @@ main:has(> .miner > .mn-setup) {
   width: min(288px, calc(100vw - 24px));
   max-height: min(var(--radix-popover-content-available-height, 75vh), 75vh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   overflow-wrap: anywhere;
   background: var(--panel);
   color: var(--ink);
@@ -1085,14 +1092,46 @@ main:has(> .miner > .mn-setup) {
 .mn-filters p {
   color: var(--soft);
 }
-.mn-filters .mn-field {
-  border-block: 1px solid var(--line);
-  padding: 12px 0;
+.mn-filters > .mn-field,
+.mn-filters > form:not(.mn-window) {
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+.mn-filters:has(.mn-filter-actions) {
+  scroll-padding-bottom: 60px;
+}
+.mn-filter-actions {
+  position: sticky;
+  bottom: -16px;
+  margin: 0 -16px -16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.mn-breadcrumbs:empty {
+  display: none;
 }
 .mn-breadcrumbs {
+  flex-wrap: wrap;
   color: var(--soft);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+.mn-visual-head .mn-breadcrumbs {
+  min-width: 0;
+  flex: 1;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.mn-visual-head .mn-breadcrumbs button {
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  padding-left: 8px;
+}
+.mn-visual-head .mn-breadcrumbs button:focus-visible {
+  outline-offset: -2px;
 }
 .mn-breadcrumbs button {
   display: flex;
@@ -1101,46 +1140,32 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-ribbon {
   display: flex;
-  align-items: stretch;
-  gap: 0;
-  padding-block: 3px;
-  flex-wrap: wrap;
-  row-gap: 12px;
-}
-.miner .mn-figure,
-.mn-recency {
-  border-right: 1px solid var(--hairline);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  align-content: start;
-  column-gap: 6px;
-  row-gap: 5px;
-  flex: 1;
-  min-width: min-content;
-  text-align: left;
-  padding: 0 clamp(10px, 1.3cqw, 26px);
-  color: var(--ink);
-}
-.miner .mn-figure:first-child {
-  padding-left: 0;
-}
-.mn-figure > span {
-  width: 100%;
-  display: flex;
-  gap: 6px;
-  white-space: nowrap;
   align-items: center;
-  color: var(--soft);
-  font: var(--text-xs)/1.3 var(--sans);
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
-.mn-figure:nth-child(2) {
-  flex-grow: 1.3;
+.miner .mn-figure {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  color: var(--soft);
+  font-size: var(--text-xs);
+}
+/* The tooltip can remain open when a popover returns focus to its trigger. */
+[data-radix-popper-content-wrapper]:has(> .mn-count-tooltip) {
+  pointer-events: none;
+}
+/* Reserve room for 999.9K and 100.0% so live updates keep the labels in place. */
+.mn-figure strong,
+.mn-figure small {
+  width: 6ch;
+  text-align: left;
+  white-space: nowrap;
 }
 .mn-figure strong {
-  color: var(--bright);
-  font: 500 var(--text-xl)/1.2 var(--mono);
-  letter-spacing: -0.045em;
+  font: 500 var(--text-sm)/1.25 var(--mono);
+  letter-spacing: -0.025em;
 }
 .mn-filters.mn-coverage {
   width: min(445px, calc(100vw - 32px));
@@ -1195,13 +1220,11 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-recency {
   display: grid;
-  gap: 5px;
-  align-content: center;
-  border: 0;
-  flex: 0 0 auto;
-  padding-right: 0;
+  margin-left: auto;
+  gap: 2px;
 }
-.mn-recency span {
+.mn-recency > span {
+  white-space: nowrap;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -1215,15 +1238,56 @@ main:has(> .miner > .mn-setup) {
   --rail: clamp(285px, 28%, 375px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--rail);
-  min-height: 455px;
+  min-height: 400px;
   grid-template-rows: minmax(0, 1fr);
-  flex: 1 0 455px;
+  flex: 1 0 400px;
   border: 1px solid var(--line);
   border-radius: 3px;
   background: var(--panel);
 }
 .mn-workspace.mn-view-compare {
   grid-template-columns: minmax(0, 1fr);
+}
+/* Ignore short cache misses. Longer refreshes keep the last frame in place. */
+.mn-workspace,
+.mn-comparison {
+  position: relative;
+}
+:is(.mn-workspace, .mn-comparison, .mn-ribbon) {
+  transition: opacity 160ms ease;
+}
+:is(.mn-workspace, .mn-comparison, .mn-ribbon)[inert] {
+  opacity: 0.64;
+  transition-delay: 140ms;
+}
+:is(.mn-workspace, .mn-comparison)[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  z-index: 8;
+  inset: 0 0 auto;
+  height: 2px;
+  background: linear-gradient(
+      90deg,
+      transparent,
+      var(--color-brand-blue),
+      transparent
+    )
+    100% 0 / 50% 100% no-repeat;
+  animation: mn-refresh 1.5s ease-in-out 140ms infinite both;
+}
+@keyframes mn-refresh {
+  from {
+    background-position-x: -100%;
+    opacity: 0;
+  }
+  25%,
+  75% {
+    opacity: 1;
+  }
+  to {
+    background-position-x: 200%;
+    opacity: 0;
+  }
 }
 .mn-explorer,
 .mn-inbox {
@@ -1237,17 +1301,14 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-visual-head,
 .mn-inbox-head {
-  padding: 10px 15px;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--line);
   justify-content: space-between;
-  min-height: 53px;
+  min-height: 41px;
+  flex-wrap: wrap;
 }
-.mn-visual-head .mn-segments {
-  min-height: 30px;
-}
-.mn-visual-head .mn-segments button {
+.miner .mn-visual-head .mn-segments button {
   font-size: var(--text-caption);
-  min-height: 23px;
 }
 .mn-visual-head h3 {
   white-space: nowrap;
@@ -1274,15 +1335,7 @@ main:has(> .miner > .mn-setup) {
   cursor: grab;
   touch-action: none;
   user-select: none;
-  background:
-    radial-gradient(
-      circle at 45% 42%,
-      color-mix(in srgb, var(--dim) 4%, transparent),
-      transparent 66%
-    ),
-    radial-gradient(circle at 1px 1px, var(--grid) 0.8px, transparent 1px) 0
-      0/22px 22px,
-    var(--map);
+  background: var(--base);
 }
 .mn-map:active {
   cursor: grabbing;
@@ -1380,7 +1433,7 @@ main:has(> .miner > .mn-setup) {
 .mn-links-status {
   bottom: 8px;
   left: 12px;
-  background: var(--map);
+  background: var(--base);
   padding: 2px 4px;
 }
 .mn-lasso-hint {
@@ -1475,7 +1528,7 @@ main:has(> .miner > .mn-setup) {
   gap: 13px;
   padding: 20px;
   flex-direction: column;
-  background: var(--map);
+  background: var(--base);
   color: var(--soft);
   font-size: var(--text-xs);
   text-align: center;
@@ -1531,13 +1584,6 @@ main:has(> .miner > .mn-setup) {
   align-items: end;
   min-width: 1px;
   opacity: 0.38;
-}
-.mn-filters .mn-field {
-  min-width: 0;
-}
-.mn-filters select {
-  width: 100%;
-  min-width: 0;
 }
 .mn-ticks > button[data-revision="true"] {
   border-left: 2px dotted var(--ink);
@@ -1604,7 +1650,7 @@ main:has(> .miner > .mn-setup) {
   color: var(--bright);
   font: 500 var(--text-sm)/1.3 var(--mono);
 }
-.mn-comparison > .mn-between select {
+.mn-comparison > .mn-between .mn-explorer-select {
   min-width: 65px;
   max-width: 38%;
   text-overflow: ellipsis;
@@ -1621,20 +1667,11 @@ main:has(> .miner > .mn-setup) {
 .mn-inbox {
   border-left: 1px solid var(--line);
 }
-.mn-inbox-head > select {
-  background: transparent;
-  color: var(--dim);
-  cursor: pointer;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  font-size: var(--text-caption);
-  padding: 5px 1px;
-  max-width: 46%;
+.mn-inbox-head {
+  gap: 6px;
 }
-.mn-inbox-head > select:hover,
-.mn-inbox-head > select:focus-visible {
-  color: inherit;
-  border-color: var(--line);
+.mn-inbox-head .mn-explorer-select {
+  max-width: 48%;
 }
 .mn-inbox-head h3 span {
   color: var(--dim);
@@ -2167,6 +2204,35 @@ main:has(> .miner > .mn-setup) {
   text-align: right;
   color: var(--dim);
 }
+@container miner (max-width:1100px) {
+  .mn-ribbon {
+    column-gap: 6px;
+  }
+  .miner .mn-figure {
+    gap: 4px;
+  }
+  .mn-figure strong {
+    font-size: var(--text-xs);
+  }
+}
+@container miner (max-width:1040px) {
+  .mn-toolbar .mn-session-label {
+    display: none;
+  }
+}
+@container miner (max-width:1000px) {
+  .mn-recency {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .mn-toolbar > .mn-reset {
+    width: 30px;
+    padding-inline: 0;
+  }
+  .mn-toolbar > .mn-reset span {
+    display: none;
+  }
+}
 @container miner (max-width:920px) {
   .mn-workspace {
     --rail: 260px;
@@ -2179,17 +2245,8 @@ main:has(> .miner > .mn-setup) {
   .mn-inbox-head {
     padding-inline: 11px;
   }
-  .mn-visual-head {
-    flex-wrap: wrap;
-  }
   .mn-issue-row strong {
     font-size: var(--text-xs);
-  }
-  .mn-ribbon .mn-recency {
-    width: 100%;
-    display: flex;
-    gap: 14px;
-    padding-left: 0;
   }
 }
 @container miner (max-width:760px) {
@@ -2230,34 +2287,73 @@ main:has(> .miner > .mn-setup) {
     min-width: 600px;
   }
 }
-@container miner (max-width:530px) {
-  .mn-controlset {
+@container miner (max-width:840px) {
+  .mn-toolbar {
+    display: grid;
+    position: relative;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .mn-toolbar > .mn-reset {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+  }
+  .mn-toolbar > :nth-last-child(1 of .mn-btn) {
+    margin-right: 36px;
+  }
+  .mn-toolbar > .mn-segments {
+    margin-right: 0;
+  }
+  .mn-toolbar > .mn-segments button {
+    flex: 1;
+  }
+  .mn-toolbar .mn-explorer-select {
     max-width: 100%;
+  }
+  .mn-toolbar .mn-connections svg {
+    display: none;
+  }
+}
+@container miner (max-width:530px) {
+  .mn-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mn-visual-head .mn-breadcrumbs:not(:empty) {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .miner .mn-toolbar > .mn-btn,
+  .miner .mn-toolbar .mn-explorer-select {
+    font-size: var(--text-caption);
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .mn-toolbar > .mn-btn > svg:first-child {
+    display: none;
+  }
+  .mn-toolbar .mn-explorer-select svg {
+    width: 12px;
   }
   .mn-ribbon {
     display: grid;
     grid-template-columns: 1fr 1.3fr 1fr;
-  }
-  .mn-figure > span {
-    font-size: var(--text-caption);
-    gap: 4px;
-  }
-  .mn-figure > span small {
-    font-size: 10px;
+    gap: 8px;
   }
   .miner .mn-figure {
-    padding: 0 6px;
-    flex-direction: column;
-  }
-  .mn-figure:nth-child(3n) {
-    border-right: 0;
-  }
-  .mn-figure:nth-child(3n + 1) {
-    padding: 0;
-  }
-  .mn-ribbon .mn-recency {
-    grid-column: 1/-1;
     flex-wrap: wrap;
+    gap: 1px 3px;
+    align-content: start;
+    text-align: left;
+  }
+  .mn-figure > span {
+    width: 100%;
+    font-size: var(--text-caption);
+  }
+  .mn-recency {
+    grid-column: 1/-1;
+  }
+  .mn-recency span {
+    white-space: normal;
   }
   .mn-visual-head {
     gap: 4px;
@@ -2290,7 +2386,49 @@ main:has(> .miner > .mn-setup) {
     flex-wrap: wrap;
   }
 }
+@container miner (max-width:300px) {
+  .mn-titlebar .mn-settings-label {
+    display: none;
+  }
+  .mn-toolbar {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+  .mn-toolbar:has(> .mn-connections) {
+    grid-template-columns: minmax(0, 0.83fr) minmax(0, 1fr);
+  }
+  .miner .mn-toolbar > .mn-segments button,
+  .miner .mn-toolbar > .mn-btn {
+    gap: 2px;
+    padding-inline: 2px;
+  }
+  .miner .mn-toolbar .mn-explorer-select {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+  .mn-toolbar .mn-explorer-select svg:last-child {
+    display: none;
+  }
+  .mn-ribbon {
+    grid-template-columns: 1fr 1.5fr 1fr;
+  }
+  .mn-figure > svg {
+    display: none;
+  }
+  .mn-visual-head .mn-segments button {
+    flex: 1;
+  }
+  .mn-visual-head .mn-segments {
+    width: 100%;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  :is(.mn-workspace, .mn-comparison, .mn-ribbon) {
+    transition-duration: 0s;
+  }
+  :is(.mn-workspace, .mn-comparison)[aria-busy="true"]::after {
+    animation: none;
+    background: var(--color-brand-blue);
+  }
   .miner.mn-drawer,
   .miner .mn-new {
     animation: none;
