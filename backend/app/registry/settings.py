@@ -206,6 +206,11 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = ""
     SUPABASE_KEY: str = ""
 
+    @property
+    def local_development(self) -> bool:
+        """Only the server's no-auth development mode uses the local identity."""
+        return self.APP_ENV == Environment.DEVELOPMENT and not self.AUTH_ENABLED
+
     # -- Stripe / Billing -----------------------------------------------------
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
