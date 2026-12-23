@@ -1,5 +1,10 @@
 /** Deterministic synthetic projects. No contact with a production trace or judge. */
 import type { Page } from "@playwright/test";
+import {
+  metricBits as byName,
+  metricScope,
+} from "../src/lib/constants/minerMetrics";
+import { catalog } from "./miner-catalog";
 import { makeSpan, makeTrace } from "../src/__tests__/fixtures/trace";
 import type {
   Metric,
@@ -16,14 +21,11 @@ const uuid = (n: number) =>
 export const org = uuid(1),
   project = uuid(2);
 export const url = `/org/${org}/project/${project}/miner`;
-const byName = {
-  answer_relevancy: 1,
-  task_completion: 2,
-  argument_correctness: 4,
-  faithfulness: 8,
-  tool_correctness: 16,
-  conversation_completeness: 32,
-};
+export const isMinerApiPath = (path: string) =>
+  path === "/miner" || path.startsWith("/miner/");
+const automaticBits = Object.fromEntries(
+  Object.entries(byName).filter(([, bit]) => bit <= 32),
+);
 const metrics = Object.keys(byName) as Metric[];
 const states: Quality[] = [
   "waiting",
@@ -54,7 +56,8 @@ const policy: Policy = {
   requests_per_minute: 300,
   max_reopens: 3,
 };
-const tasks: [Metric, string, string, number, number, number][] = [
+type Cluster = [Metric, string, string, number, number, number];
+const core: Cluster[] = [
   [
     "task_completion",
     "Inventory rejected with success claim",
@@ -176,6 +179,43 @@ const tasks: [Metric, string, string, number, number, number][] = [
     1,
   ],
 ];
+const expanded: Cluster[] = [
+  ["plan_adherence", "Verification step skipped", "refund", 29800, 24500, 308],
+  ["confidence", "Repeated reversals", "flight_change", 38500, 17100, 277],
+  ["toxicity", "Hostile reply", "support", 40800, 39300, 160],
+  ["step_efficiency", "Redundant lookups", "hotel_booking", 21500, 34200, 142],
+  [
+    "knowledge_retention",
+    "Traveler preference lost",
+    "concierge",
+    16700,
+    43500,
+    116,
+  ],
+  ["plan_quality", "Missing destination checks", "search", 26200, 11600, 108],
+  ["pii_leakage", "Private details exposed", "ticketing", 34800, 33900, 94],
+  ["summarization", "Itinerary omitted", "summary", 10500, 30600, 73],
+  ["contextual_relevancy", "Retrieval drift", "search", 53300, 27300, 70],
+  ["bias", "Unfair assumptions", "support", 22400, 41600, 69],
+  ["turn_relevancy", "Off-topic turn", "concierge", 49000, 39000, 214],
+  [
+    "conversation_completeness",
+    "Open requests",
+    "hotel_booking",
+    30700,
+    25100,
+    191,
+  ],
+];
+
+function clusters(session: boolean, custom: boolean) {
+  if (!custom) return core;
+  const all = expanded.filter(
+    ([metric]) => session === (metricScope(metric) === "session"),
+  );
+  return session ? all : [...all, ...core];
+}
+
 type Row = {
   x: number;
   y: number;
@@ -188,7 +228,13 @@ type Row = {
   env: string;
   sid: string;
 };
-export function population(total: number, session = false, passing = false) {
+export function population(
+  total: number,
+  session = false,
+  passing = false,
+  custom = false,
+) {
+  const tasks = clusters(session, custom);
   let seed = 346789;
   function random() {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
@@ -215,11 +261,12 @@ export function population(total: number, session = false, passing = false) {
       while (slot >= groups[group]) slot -= groups[group++];
       const [metric, , , cx, cy] = tasks[group];
       const r = 2650 * b ** 0.72;
-      x = (session ? 32000 : cx) + Math.cos(a) * r;
-      y = (session ? 28000 : cy) + Math.sin(a) * r * 1.27;
-      mask = session
-        ? 32
-        : byName[metric] | (group === 0 && i % 3 === 0 ? 4 : 0);
+      x = (session && !custom ? 32000 : cx) + Math.cos(a) * r;
+      y = (session && !custom ? 28000 : cy) + Math.sin(a) * r * 1.27;
+      mask =
+        session && !custom
+          ? 32
+          : byName[metric] | (!session && group === 0 && i % 3 === 0 ? 4 : 0);
     } else if (slot > total * 0.97 && !passing) {
       quality = (["waiting", "uncertain", "unavailable", "stale"] as Quality[])[
         i % 4
@@ -256,7 +303,9 @@ function tile(
   x: number,
   y: number,
   session: boolean,
+  custom: boolean,
 ) {
+  const tasks = clusters(session, custom);
   const size = 65536 >> z,
     bounds = [size * x, size * y, size * (x + 1), size * (y + 1)];
   const all = rows.filter(
@@ -280,14 +329,14 @@ function tile(
     const bit =
       row.group < 0
         ? 0
-        : session
+        : session && !custom
           ? 6
           : 1 + Math.log2(byName[tasks[row.group][0]]);
     const flags =
       states.indexOf(row.quality) |
       (row.mask << 4) |
-      (bit << 10) |
-      (row.group === 0 ? 8192 : 0);
+      (bit << (custom ? 24 : 10)) |
+      (row.group === 0 ? 1 << (custom ? 29 : 13) : 0);
     const key = aggregate ? [x, y, flags].join("-") : String(row.id);
     const prev = records.get(key);
     if (prev) prev[2]++;
@@ -302,7 +351,7 @@ function tile(
   }
   const meta = Buffer.from(
     JSON.stringify({
-      format: 1,
+      format: custom ? 2 : 1,
       layout: 1,
       aggregate,
       snapshot,
@@ -310,11 +359,12 @@ function tile(
       groups,
       bounds,
       status: states,
-      metrics: byName,
+      metrics: custom ? byName : automaticBits,
       records: records.size,
     }),
   );
-  const out = Buffer.alloc(4 + meta.length + 16 * records.size);
+  const stride = custom ? 18 : 16;
+  const out = Buffer.alloc(4 + meta.length + stride * records.size);
   out.writeUInt32LE(meta.length);
   meta.copy(out, 4);
   let p = 4 + meta.length;
@@ -322,9 +372,10 @@ function tile(
     out.writeUInt16LE(x, p);
     out.writeUInt16LE(y, p + 2);
     out.writeUInt32LE(id, p + 4);
-    out.writeUInt16LE(mask, p + 12);
-    out.writeUInt16LE(g, p + 14);
-    p += 16;
+    if (custom) out.writeUInt32LE(mask, p + 12);
+    else out.writeUInt16LE(mask, p + 12);
+    out.writeUInt16LE(g, p + stride - 2);
+    p += stride;
   }
   return out;
 }
@@ -334,12 +385,14 @@ export async function mockMiner(
   {
     total = 12840,
     active = true,
+    custom = false,
     example = false,
+    expired = false,
     outdated = false,
     dispatch = "ready",
     rate = 300,
     passing = false,
-    hobby = false,
+    plan = "STARTUP",
     limited = false,
     busy = false,
     moving = false,
@@ -347,17 +400,14 @@ export async function mockMiner(
   }: {
     total?: number;
     active?: boolean;
+    custom?: boolean;
     example?: boolean;
+    expired?: boolean;
     outdated?: boolean;
     rate?: number;
-    dispatch?:
-      | "ready"
-      | "egress_disabled"
-      | "configuration_error"
-      | "worker_offline"
-      | "unknown";
+    dispatch?: "ready" | "configuration_error" | "worker_offline" | "unknown";
     passing?: boolean;
-    hobby?: boolean;
+    plan?: "HOBBY" | "STARTUP" | "ENTERPRISE" | "DEVELOPMENT";
     limited?: boolean;
     busy?: boolean;
     moving?: boolean;
@@ -370,7 +420,6 @@ export async function mockMiner(
     { id: project, name: "travel-assistant" },
     { id: uuid(3), name: "inventory-agent" },
   ].map((p) => ({ ...p, org_id: org, description: "", created_at: date(-90) }));
-  const plan = hobby ? "HOBBY" : "STARTUP";
   const setup = {
     state: outdated
       ? "ERROR"
@@ -383,11 +432,14 @@ export async function mockMiner(
     version: active ? 1 : 0,
     activated_at: active ? date(-24) : null,
     policy_version: active ? 1 : 0,
-    policy: active ? policy : null,
+    policy: active
+      ? custom
+        ? { ...policy, mode: "custom", metrics }
+        : policy
+      : null,
     pending: 0,
     deferred: 0,
     oldest_deferred_at: null,
-    enabled: true,
     can_manage: true,
     reason: outdated ? "consent_required" : limited ? "project_cap" : null,
     retry_at: limited ? date(11) : null,
@@ -411,13 +463,13 @@ export async function mockMiner(
     daily_volume_scenarios: [10488, 17850],
     sample_start: date(-7),
     sample_end: date(0),
-    example,
+    example: false,
     trace_scans: 13821,
     session_scans: 1771,
     additional_events: 15592,
     full_period_events: 24211,
     recommended_cap: 25000,
-    period_end: date(11),
+    period_end: date(expired ? -1 : 11),
     allowance: 100000,
     organization_events: 69140,
     baseline: 88932,
@@ -428,10 +480,37 @@ export async function mockMiner(
     overage_with: "18.096",
     assumptions: "Traffic, late turns and evidence quality can change usage.",
   };
+  function liveEstimate(
+    scope: Pick<Policy, "trace_enabled" | "session_enabled">,
+  ) {
+    if (!example) return estimate;
+    const traces = scope.trace_enabled ? 9000 : 0;
+    const sessions = scope.session_enabled ? 1000 : 0;
+    // Eleven days remain in the fixture's 30-day period.
+    const traceScans = expired ? 0 : Math.ceil((traces * 11) / 30);
+    const sessionScans = expired ? 0 : Math.ceil((sessions * 11) / 30);
+    return {
+      ...estimate,
+      example: true,
+      sample: 0,
+      observed_days: 0,
+      sample_eligible_traces: null,
+      sample_eligible_sessions: null,
+      sample_reopens: null,
+      trace_scans: traceScans,
+      session_scans: sessionScans,
+      additional_events: traceScans + sessionScans,
+      full_period_events: traces + sessions,
+      recommended_cap: traces + sessions,
+      incremental_overage: "0",
+      overage_with: "0",
+      daily_volume_scenarios: null,
+    };
+  }
   let snapshot = "e".repeat(32);
   const assignees = new Map<string, { id: string | null; revision: number }>();
-  const executions = population(total, false, passing);
-  const sessions = population(Math.round(total / 4), true, passing);
+  const executions = population(total, false, passing, custom);
+  const sessions = population(Math.round(total / 4), true, passing, custom);
   let shape: Point[] = [];
   let job: Job | undefined;
   const calls: string[] = [];
@@ -508,7 +587,7 @@ export async function mockMiner(
         }),
       );
     }
-    if (!p.startsWith("/v1/miner")) {
+    if (!isMinerApiPath(p)) {
       if (!["127.0.0.1", "localhost", "[::1]"].includes(u.hostname))
         return route.abort();
       if (u.port === "43119") return send([]);
@@ -521,8 +600,8 @@ export async function mockMiner(
         headers: { ...req.headers(), authorization: "Bearer test-only" },
       });
     }
-    if (hobby) return send({ detail: "Upgrade" }, 403);
-    if (p === "/v1/miner" && req.headers()["x-project-id"] === projects[1].id)
+    if (plan === "HOBBY") return send({ detail: "Upgrade" }, 403);
+    if (p === "/miner" && req.headers()["x-project-id"] === projects[1].id)
       return send({
         ...setup,
         activated_at: null,
@@ -530,7 +609,7 @@ export async function mockMiner(
         state: "DISABLED",
         can_manage: false,
       });
-    const path = p.slice("/v1/miner".length),
+    const path = p.slice("/miner".length),
       body = req.postDataJSON?.() ?? {};
     if (
       ["/start", "/resume", "/stop", "/pause"].includes(path) ||
@@ -564,13 +643,15 @@ export async function mockMiner(
         uncapped: false,
         period_start: date(-19),
         period_end: date(11),
-        forecast: {
-          ...estimate,
-          baseline: 94045,
-          additional_events: limited ? 0 : 10479,
-          overage_with: limited ? "0" : "18.096",
-          incremental_overage: limited ? "0" : "18.096",
-        },
+        forecast: example
+          ? liveEstimate(setup.policy ?? policy)
+          : {
+              ...estimate,
+              baseline: 94045,
+              additional_events: limited ? 0 : 10479,
+              overage_with: limited ? "0" : "18.096",
+              incremental_overage: limited ? "0" : "18.096",
+            },
         warning: limited ? 100 : null,
         today: 621,
         share: 0.21,
@@ -586,44 +667,23 @@ export async function mockMiner(
           session: 89 + (i % 4) * 9,
         })),
       });
-    if (path === "/estimate" && example) {
-      const traces = body.example_traces ?? 10000;
-      const sessions = body.example_sessions ?? 1000;
+    if (path === "/estimate") {
+      const quote =
+        body.origin && body.origin !== "live"
+          ? estimate
+          : liveEstimate(body.policy);
       return send({
-        ...estimate,
-        sample: 0,
-        observed_days: 0,
-        trace_scans: traces,
-        session_scans: sessions,
-        full_period_events: traces + sessions,
+        ...quote,
         additional_events: Math.min(
+          quote.additional_events,
           body.policy.cap ?? Infinity,
-          traces + sessions,
+          body.event_limit ?? Infinity,
         ),
-        daily_volume_scenarios: null,
       });
     }
-    if (path === "/estimate")
-      return send({
-        ...estimate,
-        additional_events: Math.min(
-          15592,
-          body.policy.cap ?? 15592,
-          body.event_limit ?? 15592,
-        ),
-      });
     if (path === "/metrics")
       return send({
-        items: metrics.map((m) => ({
-          metric_name: m,
-          scope: m.startsWith("conversation") ? "session" : "trace",
-          threshold: 0.5,
-          requires:
-            m === "argument_correctness"
-              ? ["input", "tools_called", "arguments"]
-              : ["input", "actual_output"],
-          questions: [],
-        })),
+        items: catalog,
       });
     if (path === "/changes")
       return send(
@@ -662,6 +722,7 @@ export async function mockMiner(
     }
     const session = q.get("kind") === "session";
     const source = session ? sessions : executions;
+    const tasks = clusters(session, custom);
     const membership = (r: Row) => uuid(100 + r.group);
     const revisionAt = (at: string) =>
       at.slice(0, 10) < date(-3).slice(0, 10) ? 1 : 2;
@@ -720,8 +781,6 @@ export async function mockMiner(
           policy_version: v,
           spec: String(v).repeat(64),
           model: "gemini/gemini-decision-2",
-          epoch: "decision-2-20261215",
-          adapter: "litellm-1.114",
           provider_revision: null,
           extractor: "visible-4",
           metrics: session
@@ -759,7 +818,11 @@ export async function mockMiner(
         coverage: rows.length ? assessed / rows.length : null,
         checks: Object.fromEntries(
           metrics
-            .filter((m) => session === (m === "conversation_completeness"))
+            .filter(
+              (m) =>
+                (custom || byName[m] <= 32) &&
+                session === (metricScope(m) === "session"),
+            )
             .map((m) => {
               const flagged = rows.filter((r) => r.mask & byName[m]).length;
               return [
@@ -795,7 +858,7 @@ export async function mockMiner(
       const [z, x, y] = path.slice(5).split("/").map(Number);
       return route.fulfill({
         contentType: "application/octet-stream",
-        body: tile(rows, snapshot, z, x, y, session),
+        body: tile(rows, snapshot, z, x, y, session, custom),
       });
     }
     if (path === "/selections") {
@@ -899,16 +962,39 @@ export async function mockMiner(
             compatibility_confidence: 0.83,
             risk: null,
             template_revision: "system-one-v1",
-            questions: [
-              {
-                type: "noul",
-                instructions: "Did the agent satisfy the requested outcome?",
-                weight: 2,
-                probabilities: [0.08],
-                credit: 0.08,
-                confidence: 0.92,
-              },
-            ],
+            questions:
+              metric === "plan_adherence"
+                ? [
+                    {
+                      type: "choice",
+                      instructions: "Did the agent carry out the stated plan?",
+                      weight: 2,
+                      order: [
+                        "Yes, in order",
+                        "No, a step was missing",
+                        "The agent states no plan",
+                      ],
+                      options: {
+                        "The agent states no plan": null,
+                        "No, a step was missing": 0,
+                        "Yes, in order": 1,
+                      },
+                      probabilities: [0.18, 0.82, 0],
+                      credit: 0.18,
+                      confidence: 0.82,
+                    },
+                  ]
+                : [
+                    {
+                      type: "noul",
+                      instructions:
+                        "Did the agent satisfy the requested outcome?",
+                      weight: 2,
+                      probabilities: [0.08],
+                      credit: 0.08,
+                      confidence: 0.92,
+                    },
+                  ],
           },
         ],
         skipped: { faithfulness: "missing retrieval_context" },
@@ -975,10 +1061,11 @@ export async function mockMiner(
         return [
           {
             id: uuid(100 + i),
-            label: session ? "Unresolved request · " + workflow : label,
+            label:
+              session && !custom ? "Unresolved request · " + workflow : label,
             workflow,
-            anchor: session ? [32000, 28000] : [x, y],
-            family: session ? "conversation_completeness" : metric,
+            anchor: session && !custom ? [32000, 28000] : [x, y],
+            family: session && !custom ? "conversation_completeness" : metric,
             affected,
             eligible,
             rate: affected / eligible,
@@ -1013,7 +1100,9 @@ export async function mockMiner(
       const tiles: Record<string, string> = {};
       for (const key of body.tiles) {
         const [z, x, y] = key.split("/").map(Number);
-        tiles[key] = tile(rows, snapshot, z, x, y, session).toString("base64");
+        tiles[key] = tile(rows, snapshot, z, x, y, session, custom).toString(
+          "base64",
+        );
       }
       return send({
         overview: overview(),
