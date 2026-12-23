@@ -32,36 +32,47 @@ import {
   type Quality,
 } from "@/lib/api/miner";
 
+// The renderer needs numeric RGB values. Keep these swatches in sync with
+// the dashboard tokens in theme.css for both WebGL and Canvas.
+const palette = {
+  red: "#e13841",
+  blue: "#4288c6",
+  amber: "#efb426",
+  copper: "#ce9165",
+  rose: "#bc819d",
+  teal: "#2ca6a1",
+};
+
 export const family = {
   task_completion: {
     name: "Task Completion",
     icon: CheckCheck,
-    color: "#ff8277",
+    color: palette.red,
   },
   argument_correctness: {
     name: "Argument Correctness",
     icon: Braces,
-    color: "#ff9e59",
+    color: palette.copper,
   },
   tool_correctness: {
     name: "Tool Correctness",
     icon: Wrench,
-    color: "#f2c357",
+    color: palette.amber,
   },
   faithfulness: {
     name: "Faithfulness",
     icon: BookOpen,
-    color: "#b095ff",
+    color: palette.teal,
   },
   answer_relevancy: {
     name: "Answer Relevancy",
     icon: MessageCircle,
-    color: "#53ceeb",
+    color: palette.blue,
   },
   conversation_completeness: {
     name: "Conversation Completeness",
     icon: MessagesSquare,
-    color: "#77d9ad",
+    color: palette.teal,
   },
   step_efficiency: {
     name: "Step Efficiency",
@@ -71,17 +82,17 @@ export const family = {
   contextual_relevancy: {
     name: "Contextual Relevancy",
     icon: FileSearch,
-    color: "#d397f8",
+    color: palette.rose,
   },
   plan_quality: {
     name: "Plan Quality",
     icon: ListChecks,
-    color: "#82b3ff",
+    color: "#758bad",
   },
   plan_adherence: {
     name: "Plan Adherence",
     icon: ListTree,
-    color: "#89d8ca",
+    color: "#74afbc",
   },
   bias: { name: "Bias", icon: Scale, color: "#f9afca" },
   toxicity: {
@@ -97,7 +108,7 @@ export const family = {
   summarization: {
     name: "Summarization",
     icon: AlignLeft,
-    color: "#99c5ef",
+    color: "#92a5b6",
   },
   confidence: {
     name: "Confidence",
@@ -107,18 +118,19 @@ export const family = {
   knowledge_retention: {
     name: "Knowledge Retention",
     icon: Brain,
-    color: "#e5a3ff",
+    color: palette.amber,
   },
   turn_relevancy: {
     name: "Turn Relevancy",
     icon: MessagesSquare,
-    color: "#7cbfff",
+    color: palette.blue,
   },
 } as const satisfies Record<
   Metric,
   { name: string; icon: typeof Wrench; color: string }
 >;
 export const metrics = Object.keys(family) as Metric[];
+export const flaggedGradient = `conic-gradient(${palette.red}, ${palette.copper}, ${palette.amber}, ${palette.teal}, ${palette.blue}, ${palette.red})`;
 export const labels: Record<Quality, string> = {
   waiting: "Waiting",
   passed: "Passed",
