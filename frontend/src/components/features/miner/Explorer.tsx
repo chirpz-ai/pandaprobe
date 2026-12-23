@@ -7,7 +7,7 @@ import {
   ChevronRight,
   Clock3,
   Map as MapIcon,
-  Orbit,
+  Pickaxe,
   RotateCcw,
   Table2,
   X,
@@ -57,7 +57,6 @@ const Population = dynamic(() => import("./Population"), {
 type Mode = "map" | "table" | "compare";
 type Props = {
   api: MinerApi;
-  light: boolean;
   status: Status;
   refresh: () => void;
 };
@@ -262,7 +261,7 @@ function ComparePane({
   );
 }
 
-export function Explorer({ api, light, status, refresh }: Props) {
+export function Explorer({ api, status, refresh }: Props) {
   const [range, setRange] = useState<Range>("7d");
   const [filter, setFilter] = useState<Filter>(() => ({
     kind: status.policy?.trace_enabled ? "trace" : "session",
@@ -525,7 +524,6 @@ export function Explorer({ api, light, status, refresh }: Props) {
     view,
     total: data?.eligible ?? 0,
     issues: focus && !chosen ? [focus, ...issues] : issues,
-    light,
     hover: hover ?? issue,
     selected: node,
     ...controller,
@@ -824,7 +822,7 @@ export function Explorer({ api, light, status, refresh }: Props) {
                 )
               ) : !data.eligible ? (
                 <div className="mn-empty">
-                  <Orbit size={30} />
+                  <Pickaxe size={30} />
                   <h3>
                     {filtered
                       ? "No matching executions"
@@ -939,7 +937,6 @@ export function Explorer({ api, light, status, refresh }: Props) {
               api={api}
               id={node}
               view={comparisonView ?? view}
-              light={light}
               links={links || following === node}
               onClose={() => {
                 setComparisonView(undefined);
