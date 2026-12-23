@@ -459,7 +459,7 @@ function PolicyEditor({
             <Option icon={ListChecks} title="Default checks">
               <CheckField
                 title="Check settled sessions"
-                description="Each session scan uses one event. Session connections are always free."
+                description="Each session scan uses one event. Session paths are always free."
                 checked={draft.session_enabled}
                 onChange={(session_enabled) => update({ session_enabled })}
               />
