@@ -1,4 +1,4 @@
-/* Miner owns its workspace palette. The rest of the dashboard keeps its native shell. */
+/* Dashboard surfaces with dedicated colors for the population map. */
 .miner {
   --base: #141414;
   --panel: #191919;
@@ -18,7 +18,6 @@
   --shadow: rgba(0, 0, 0, 0.35);
   --sans: var(--font-geist-sans), sans-serif;
   --mono: var(--font-geist-mono), monospace;
-  --tone: var(--tone-dark);
   color-scheme: dark;
   background: var(--base);
   color: var(--ink);
@@ -30,28 +29,6 @@
   flex-direction: column;
   gap: 16px;
   isolation: isolate;
-}
-.miner[data-theme="light"] {
-  color-scheme: light;
-  --base: #f8f9fa;
-  --panel: #fff;
-  --elevated: #f1f3f6;
-  --line: #d4d7dc;
-  --hairline: #e0e3e8;
-  --bright: #121820;
-  --ink: #26313c;
-  --soft: #535e6a;
-  --dim: #606c79;
-  --live: #087551;
-  --alert: #b43b2e;
-  --caution: #8f5700;
-  --map: #fbfcfe;
-  --grid: #e7ebf0;
-  --sky: #087291;
-  --shadow: rgba(42, 58, 86, 0.1);
-}
-main:has(.miner[data-theme="light"]) {
-  background: #f8f9fa;
 }
 .miner :is(button, summary, input, select, textarea, a):focus-visible,
 .miner [tabindex]:focus-visible {
@@ -81,8 +58,7 @@ main:has(.miner[data-theme="light"]) {
   flex-shrink: 0;
   stroke-width: 1.65;
 }
-.miner h1,
-.miner h2,
+.miner h2:not(.mn-setup h2),
 .miner h3,
 .miner h4 {
   font-family: var(--sans);
@@ -91,8 +67,7 @@ main:has(.miner[data-theme="light"]) {
   color: var(--bright);
   letter-spacing: -0.02em;
 }
-.miner h1,
-.miner h2 {
+.miner h2:not(.mn-setup h2) {
   font-size: var(--text-2xl);
 }
 .miner h3 {
@@ -110,12 +85,6 @@ main:has(.miner[data-theme="light"]) {
 .miner strong {
   font-weight: 550;
   color: var(--bright);
-}
-.miner :where(.mn-tone, [style*="--tone-dark"]) {
-  --tone: var(--tone-dark);
-}
-.miner[data-theme="light"] :where(.mn-tone, [style*="--tone-dark"]) {
-  --tone: var(--tone-light);
 }
 .miner .mn-tone {
   color: var(--tone);
@@ -141,14 +110,27 @@ main:has(.miner[data-theme="light"]) {
   gap: 12px;
   min-width: 0;
 }
-.mn-titlebar h1 {
-  letter-spacing: -0.045em;
+.mn-titlebar {
+  position: sticky;
+  --gutter: 1.5rem;
+  top: 0;
+  z-index: 20;
+  background: var(--base);
+  box-shadow: 0 calc(-1 * var(--gutter)) var(--base);
+  padding-bottom: 8px;
+}
+.mn-actions:empty {
+  display: none;
+}
+@media (width < 40rem) {
+  .mn-titlebar {
+    --gutter: 0.75rem;
+  }
 }
 .mn-actions {
   flex-wrap: wrap;
   gap: 6px;
 }
-.mn-project,
 .mn-mode {
   font-size: var(--text-xs);
   color: var(--soft);
@@ -156,9 +138,6 @@ main:has(.miner[data-theme="light"]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.mn-mode {
-  text-transform: capitalize;
   border-left: 1px solid var(--line);
   padding-left: 12px;
 }
@@ -274,7 +253,7 @@ main:has(.miner[data-theme="light"]) {
   border-color: transparent;
   color: var(--soft);
 }
-.mn-meter span:last-child {
+.mn-meter .mn-overage {
   color: var(--dim);
   padding-left: 8px;
   border-left: 1px solid var(--line);
@@ -356,7 +335,122 @@ main:has(.miner[data-theme="light"]) {
   gap: 18px;
   padding: 14px 0;
 }
-.mn-settings h2 {
+.mn-setup {
+  --line: var(--color-border);
+  --hairline: var(--color-divider);
+  --ink: var(--color-text);
+  --soft: var(--color-text-dim);
+  --dim: var(--color-text-muted);
+  --sky: var(--color-brand-blue);
+  --approval-space: 6.5rem;
+  max-width: 56rem;
+  padding: 0;
+  font-family: var(--mono);
+  gap: 20px;
+}
+.mn-setup .mn-mode-heading {
+  font: 400 var(--text-sm)/1.28 var(--mono);
+  color: var(--bright);
+}
+.mn-setup .mn-options {
+  border-bottom: 0;
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+}
+.mn-setup .mn-options :is(input, button, summary) {
+  scroll-margin-bottom: var(--approval-space);
+}
+.mn-approval .mn-check {
+  line-height: 1.65;
+  text-wrap: balance;
+}
+.mn-period-ended {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--caution);
+  font-size: var(--text-xs);
+}
+.mn-period-ended span {
+  flex: 1;
+}
+.mn-mode-count {
+  display: none;
+}
+.mn-setup .mn-option {
+  border-top: 1px solid var(--hairline);
+}
+.mn-setup .mn-option > summary {
+  gap: 12px;
+  width: 100%;
+  padding: 16px 20px;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  transition: background-color 150ms;
+}
+.mn-option > summary svg {
+  color: var(--dim);
+}
+.mn-setup .mn-option:not([open]) > summary:hover {
+  background: var(--elevated);
+  color: var(--bright);
+}
+.mn-option > summary svg:last-child {
+  margin-left: auto;
+  transition: transform 150ms;
+}
+.mn-option[open] > summary svg:last-child,
+.mn-option-body details[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.mn-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0 20px 20px;
+}
+.mn-option-body .mn-fields {
+  row-gap: 16px;
+}
+.mn-option-body .mn-check-info {
+  padding-block: 0;
+  border: 0;
+}
+.mn-option-body .mn-check-info p {
+  margin-top: 4px;
+}
+.mn-option-body .mn-facts {
+  row-gap: 10px;
+}
+.mn-option-body .mn-center {
+  min-height: 0;
+  padding: 8px;
+}
+.miner .mn-setup :is(input, button, summary):focus-visible {
+  outline: 2px solid var(--color-text-muted);
+  outline-offset: 2px;
+}
+.miner .mn-setup input:not([type="checkbox"]):focus-visible {
+  outline: none;
+  border-color: var(--color-text-muted);
+  box-shadow: 0 0 0 1px var(--color-border-hi);
+}
+.miner .mn-option > summary:focus-visible {
+  outline-offset: -3px;
+}
+/* Keep the dashboard's title spacing inside the sticky header during setup. */
+.miner:has(> .mn-setup) {
+  gap: 0;
+  & > .mn-titlebar {
+    padding-bottom: 1.5rem;
+  }
+  & > :not(.mn-titlebar) + * {
+    margin-top: 1rem;
+  }
+}
+main:has(> .miner > .mn-setup) {
+  scroll-padding-top: 5rem;
+}
+.mn-settings:not(.mn-setup) h2 {
   letter-spacing: -0.035em;
 }
 .mn-subtitle {
@@ -372,6 +466,7 @@ main:has(.miner[data-theme="light"]) {
   gap: 20px;
 }
 .mn-options,
+.mn-approval,
 .mn-preview {
   min-width: 0;
   border: 1px solid var(--line);
@@ -428,16 +523,20 @@ main:has(.miner[data-theme="light"]) {
   width: 100%;
   gap: 6px;
 }
-.mn-mode-picker strong svg + svg:last-child,
-.mn-mode-picker strong small + svg:last-child {
+.mn-mode-picker strong svg:last-child:not(:first-child) {
   margin-left: auto;
+  color: var(--color-brand-blue);
+}
+.miner .mn-mode-picker button[aria-pressed="false"]:enabled:hover {
+  background: var(--elevated);
+  border-color: var(--color-border-hi);
 }
 .miner .mn-mode-picker button[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--live) 70%, transparent);
-  background: color-mix(in srgb, var(--live) 5%, transparent);
+  border-color: var(--color-brand-blue);
+  background: color-mix(in srgb, var(--color-brand-blue) 6%, var(--panel));
 }
 .mn-mode-picker small {
-  color: var(--live);
+  color: var(--soft);
   font-size: var(--text-caption);
 }
 .mn-check {
@@ -512,6 +611,70 @@ main:has(.miner[data-theme="light"]) {
   color: var(--ink);
   background: var(--panel);
 }
+.mn-check-list {
+  display: grid;
+  gap: 14px;
+}
+.mn-scope-picker {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mn-scope-picker .mn-count {
+  margin-left: 4px;
+  color: var(--soft);
+  font: var(--text-caption)/1.5 var(--mono);
+}
+.mn-check-group {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.mn-check-group legend {
+  width: 100%;
+  padding: 6px 0;
+  color: var(--soft);
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+  font-size: var(--text-xs);
+}
+.mn-check-group legend span {
+  float: right;
+  font-weight: 400;
+  width: 74px;
+}
+.mn-check-group > p {
+  margin-top: 9px;
+}
+.mn-check-group code {
+  color: var(--ink);
+  font-family: var(--mono);
+}
+.mn-check-group .mn-check {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  cursor: pointer;
+}
+.mn-check-group .mn-check .mn-row {
+  color: var(--ink);
+  font-weight: 500;
+}
+.mn-check-group .mn-check:has(input:disabled) {
+  cursor: default;
+}
+.mn-check-group .mn-check:has(input:disabled) small {
+  color: var(--caution);
+}
+.mn-check-group input[type="number"] {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.mn-check-group input:disabled {
+  color: var(--soft);
+}
+.mn-check-group .mn-check-item:last-child {
+  border-bottom: 0;
+}
 .mn-check-item,
 .mn-check-info {
   display: flex;
@@ -531,9 +694,30 @@ main:has(.miner[data-theme="light"]) {
 .mn-options .mn-fields {
   align-items: center;
 }
+.mn-approval {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 28px;
+  padding: 16px 20px;
+  background: var(--elevated);
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+  box-shadow:
+    0 1.5rem var(--base),
+    0 -6px 14px -8px var(--shadow);
+}
+.mn-approval > button {
+  font-size: var(--text-xs);
+}
+.mn-approval .mn-warning {
+  grid-column: 1 / -1;
+}
 .mn-preview {
   position: sticky;
-  top: 0;
+  top: 5rem;
   gap: 14px;
 }
 .mn-preview-label {
@@ -548,17 +732,6 @@ main:has(.miner[data-theme="light"]) {
   font-size: var(--text-xs);
   color: var(--dim);
   margin-left: auto;
-}
-.mn-projection summary {
-  font-size: var(--text-caption);
-  font-weight: 600;
-  color: var(--dim);
-}
-.mn-projection .mn-facts {
-  padding-top: 10px;
-}
-.mn-projection p {
-  margin-top: 6px;
 }
 .mn-quote-head h3 {
   font-size: var(--text-xs);
@@ -596,9 +769,6 @@ main:has(.miner[data-theme="light"]) {
 .mn-period {
   color: var(--soft);
   font: var(--text-xs)/1.25 var(--mono);
-}
-.mn-preview .mn-primary {
-  padding-block: 10px;
 }
 .mn-stop {
   display: flex;
@@ -707,16 +877,59 @@ main:has(.miner[data-theme="light"]) {
   .mn-titlebar > .mn-row {
     flex-wrap: wrap;
   }
-  .mn-meter span:last-child {
+  .mn-meter .mn-overage {
     display: none;
   }
 }
 @container miner (max-width:530px) {
-  .mn-mode-picker,
+  .mn-setup .mn-option > summary {
+    gap: 10px;
+    padding: 13px 14px;
+    font-size: var(--text-xs);
+  }
+  .mn-option-body {
+    padding: 0 14px 16px;
+  }
+  .mn-setup {
+    --approval-space: 11rem;
+    gap: 14px;
+  }
+  .mn-mode-picker {
+    gap: 8px;
+  }
+  .miner .mn-mode-picker button {
+    padding: 10px;
+  }
+  .mn-mode-picker strong {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    font-size: var(--text-xs);
+    gap: 4px;
+  }
+  .mn-mode-picker strong small {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+  .mn-mode-count {
+    display: block;
+  }
+  .mn-mode-picker strong svg:first-child,
+  .mn-mode-picker button > span {
+    display: none;
+  }
+  .mn-period-ended {
+    flex-wrap: wrap;
+  }
+  .mn-approval {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mn-approval .mn-check {
+    text-wrap: pretty;
+  }
   .mn-fields {
     grid-template-columns: minmax(0, 1fr);
   }
   .mn-options > section,
+  .mn-approval,
   .mn-preview {
     padding: 14px;
   }
@@ -735,6 +948,14 @@ main:has(.miner[data-theme="light"]) {
   }
   .mn-btn {
     padding-inline: 8px;
+  }
+}
+@container miner (max-width: 285px) {
+  .miner .mn-mode-picker button {
+    padding: 8px;
+  }
+  .mn-mode-picker strong {
+    gap: 2px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1925,11 +2146,15 @@ main:has(.miner[data-theme="light"]) {
   color: var(--soft);
 }
 .mn-question > p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   color: var(--ink);
 }
 .mn-probability {
   display: grid;
-  grid-template-columns: minmax(44px, 20%) 1fr 42px;
+  grid-template-columns: minmax(44px, 45%) minmax(32px, 1fr) 46px;
+  align-items: center;
+  overflow-wrap: anywhere;
 }
 .mn-probability > span:last-child {
   text-align: right;
