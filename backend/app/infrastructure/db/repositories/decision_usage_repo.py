@@ -314,7 +314,7 @@ class DecisionLedger:
         await self.db.flush()
         return True
 
-    async def balance(self, project: UUID, sub: SubscriptionModel) -> tuple[int, int, int]:
+    async def balance(self, project: UUID, sub: SubscriptionModel | Subscription) -> tuple[int, int, int]:
         """Return project-only counts with a ledger fallback for a missing projection."""
         projected = (
             await self.db.execute(
@@ -405,7 +405,7 @@ class DecisionLedger:
             b += all_sessions
         return names, miner, (a, b)
 
-    async def days(self, project: UUID, sub: SubscriptionModel, traces: int, sessions: int) -> list:
+    async def days(self, project: UUID, sub: SubscriptionModel | Subscription, traces: int, sessions: int) -> list:
         """Use the smaller projection only when it covers the full period balance."""
         period = sub.current_period_start
         rows = (
