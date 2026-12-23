@@ -36,6 +36,7 @@ from app.registry.constants import (
     UsageCategory,
 )
 from app.registry.exceptions import QuotaExceededError
+from app.registry.settings import settings
 
 _ORIGINAL = ("traces", "trace_evals", "session_evals")
 
@@ -402,7 +403,13 @@ class UsageService:
         if cached is not None:
             payload = json.loads(cached)
             if "additional_period" in payload:
-                return _CachedSubscription(**payload)
+                sub = _CachedSubscription(**payload)
+                if not (
+                    settings.local_development
+                    and sub.plan == SubscriptionPlan.DEVELOPMENT
+                    and sub.current_period_end <= datetime.now(timezone.utc)
+                ):
+                    return sub
         return await self.refresh_subscription_cache(org_id, only_if_absent=cached is None)
 
     async def refresh_subscription_cache(
