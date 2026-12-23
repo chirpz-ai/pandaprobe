@@ -4,8 +4,7 @@ authors:
   - family-names: Tayebati
     given-names: Sina
 title: pandaprobe
-version: 0.10.0
-date-released: "2026-12-01"
+version: 0.13.0
 url: https://pandaprobe.com
 repository-code: https://github.com/chirpz-ai/pandaprobe
 license: AGPL-3.0-only
