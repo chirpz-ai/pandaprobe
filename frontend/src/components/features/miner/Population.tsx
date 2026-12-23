@@ -81,7 +81,6 @@ export type MapProps = {
   view: View;
   total: number;
   issues: Issue[];
-  light: boolean;
   hover?: string;
   selected?: number;
   camera: Camera;
@@ -188,7 +187,6 @@ export default function Population({
   view,
   total,
   issues,
-  light,
   hover,
   selected,
   camera,
@@ -332,17 +330,13 @@ export default function Population({
   }, [links, bins, path.data, focus, selected, index, pointer, lines]);
   const visible = useMemo(() => tiles.map(densityLayer), [tiles]);
   const buffers = useMemo(
-    () => visible.map((tile) => attributes(tile, light, total)),
-    [visible, light, total],
+    () => visible.map((tile) => attributes(tile, total)),
+    [visible, total],
   );
   const focusMetric = hover
     ? issues.find((item) => item.id === hover)?.family
     : undefined;
-  const accent = focusMetric
-    ? light
-      ? family[focusMetric].light
-      : family[focusMetric].color
-    : undefined;
+  const accent = focusMetric ? family[focusMetric].color : undefined;
   const hovered = useMemo(() => {
     if (!hover || !accent || hover === view.issue) return noPositions;
     return issuePoints(tiles, hover);
@@ -401,7 +395,6 @@ export default function Population({
       paths: highlight.length ? highlight : background,
       focus: !!highlight.length,
       dim: !!(hovered.length || highlight.length),
-      light,
       rings: [
         { positions: hovered, radius: hoverScale * 2.2, id: "issue", accent },
         { positions: outline, radius: 5.5, id: "conversation" },
@@ -416,7 +409,6 @@ export default function Population({
     pick,
     highlight,
     background,
-    light,
     buffers,
     visible,
     hovered,
@@ -499,11 +491,11 @@ export default function Population({
       }
       return;
     }
-    const { points, dim, paths, focus, light, rings } = scene;
+    const { points, dim, paths, focus, rings } = scene;
     deck.current?.setProps({
       viewState: project(camera, size).viewState,
       layers: [
-        paths.length ? sessionLayer(paths, focus, light) : null,
+        paths.length ? sessionLayer(paths, focus) : null,
         ...points.map(
           ({ tile, data, radiusScale }) =>
             new PopulationLayer({
@@ -515,7 +507,7 @@ export default function Population({
             }),
         ),
         ...rings.map(({ positions, radius, id, accent }) =>
-          selectedLayer(positions, radius, light, id, accent),
+          selectedLayer(positions, radius, id, accent),
         ),
       ],
     });
