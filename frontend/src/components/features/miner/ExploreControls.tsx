@@ -21,6 +21,7 @@ import type {
   Trend,
   Scorer,
 } from "@/lib/api/miner";
+import { metricScope } from "@/lib/constants/minerMetrics";
 import { MetricIcon, labels, num, date, metrics, family } from "./shared";
 
 import { ranges, since, utcInput, type Range } from "./windows";
@@ -29,7 +30,6 @@ export function scorerFilter(s?: Scorer): Partial<Filter> {
   return {
     spec: s?.spec,
     policy_version: s?.policy_version,
-    adapter: s?.adapter,
     provider_revision: s ? (s.provider_revision ?? "") : undefined,
   };
 }
@@ -151,11 +151,7 @@ export function ExploreControls({
   reset,
 }: Props) {
   const chosen = (f.metric?.split(",") ?? []) as Metric[];
-  const keys = metrics.filter((m) =>
-    f.kind === "session"
-      ? m === "conversation_completeness"
-      : m !== "conversation_completeness",
-  );
+  const keys = metrics.filter((m) => metricScope(m) === f.kind);
   const count =
     chosen.length +
     Number(!!f.quality) +
@@ -166,7 +162,6 @@ export function ExploreControls({
     (s) =>
       s.spec === f.spec &&
       s.policy_version === f.policy_version &&
-      s.adapter === f.adapter &&
       (s.provider_revision ?? "") === f.provider_revision,
   );
   const selected = versions[index];
@@ -319,7 +314,9 @@ export function ExploreControls({
             </select>
             {selected && (
               <span className="mn-hint">
-                {selected.epoch} · {selected.extractor}
+                {[selected.model, selected.extractor]
+                  .filter(Boolean)
+                  .join(" · ")}
                 <br />
                 {selected.metrics.map((m) => family[m]?.name ?? m).join(", ")}
               </span>
@@ -383,9 +380,7 @@ export function Timeline({
       new Set(seen.map((s) => s.policy_version)),
     ).sort((a, b) => a - b);
     const engines = Array.from(
-      new Set(
-        seen.map((s) => [s.epoch, s.provider_revision, s.adapter].join("/")),
-      ),
+      new Set(seen.map((s) => JSON.stringify([s.model, s.provider_revision]))),
     ).sort();
     return {
       key: JSON.stringify([policies, engines]),
