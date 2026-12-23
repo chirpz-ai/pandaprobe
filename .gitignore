@@ -11,9 +11,8 @@ wheels/
 
 # Environment variables
 .env
-.env.development
-.env.staging
-.env.production
+.env.*
+!.env.example
 
 # Logs
 logs/
