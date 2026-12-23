@@ -76,7 +76,7 @@ setup_env() {
 
 # ── Service health reporting ──────────────────────────────────────────────────
 
-SERVICES=(postgres redis app worker beat frontend)
+SERVICES=(postgres redis app worker beat miner frontend)
 
 print_service_status() {
   echo ""
@@ -98,6 +98,7 @@ print_service_status() {
       app)      label="Backend API" ;;
       worker)   label="Celery Worker" ;;
       beat)     label="Celery Beat" ;;
+      miner)    label="Miner Worker" ;;
       frontend) label="Dashboard" ;;
       *)        label="$svc" ;;
     esac
@@ -107,6 +108,9 @@ print_service_status() {
         echo -e "    ${GREEN}●${RESET}  ${label}"
       elif [ "$health" = "starting" ]; then
         echo -e "    ${YELLOW}●${RESET}  ${label}  ${DIM}(starting …)${RESET}"
+      elif [ "$health" = "unhealthy" ]; then
+        echo -e "    ${RED}●${RESET}  ${label}  ${DIM}(unhealthy)${RESET}"
+        all_ok=false
       else
         echo -e "    ${GREEN}●${RESET}  ${label}"
       fi
@@ -119,7 +123,7 @@ print_service_status() {
   echo ""
 
   if [ "$all_ok" = false ]; then
-    warn "Some services are not running. Check logs with: ${CYAN}./start.sh logs${RESET}"
+    warn "Some services are unavailable. Check logs with ${CYAN}./start.sh logs${RESET}"
     echo ""
   fi
 }
@@ -247,6 +251,7 @@ cmd_help() {
   echo -e "    ${DIM}app${RESET}         FastAPI backend server          ${DIM}:8000${RESET}"
   echo -e "    ${DIM}worker${RESET}      Celery background worker"
   echo -e "    ${DIM}beat${RESET}        Celery Beat scheduler"
+  echo -e "    ${DIM}miner${RESET}       Miner evaluation worker"
   echo -e "    ${DIM}frontend${RESET}    Next.js dashboard               ${DIM}:3000${RESET}"
   echo ""
   echo -e "  ${BOLD}Examples:${RESET}"
