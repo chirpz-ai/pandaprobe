@@ -207,7 +207,7 @@ export function Usage(props: Props) {
             Forecast through {date(u.period_end)}
           </div>
           <Quote estimate={u.forecast} />
-          {status.state !== "RUNNING" && (
+          {!u.forecast.example && status.state !== "RUNNING" && (
             <p className="mn-warning">
               This estimate assumes new scanning resumes now, within the
               approved cap.
