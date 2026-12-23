@@ -136,7 +136,7 @@ class Estimate(Contract):
     end: AwareDatetime | None = None
     event_limit: int | None = Field(default=None, gt=0, le=10000000)
     fresh: StrictBool = False
-    example_traces: int = Field(ge=0, le=1000000000, default=10000)
+    example_traces: int = Field(ge=0, le=1000000000, default=9000)
     example_sessions: int = Field(ge=0, le=1000000000, default=1000)
 
     @model_validator(mode="after")
