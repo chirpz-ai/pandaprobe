@@ -1,7 +1,8 @@
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown, X } from "lucide-react";
+import { Tooltip } from "@/components/ui/Tooltip";
 import type { Overview } from "@/lib/api/miner";
-import { family, metrics, MetricIcon, num, percent } from "./shared";
+import { family, metrics, MetricIcon, compact, num, percent } from "./shared";
 
 const causes: Record<string, string> = {
   pending: "Awaiting scan",
@@ -20,18 +21,20 @@ const causes: Record<string, string> = {
 
 export function AssessmentCoverage({ data }: { data: Overview }) {
   const uncovered = data.eligible - data.assessed;
+  const summary = `${num(data.assessed)} of ${num(data.eligible)} eligible`;
   return (
     <Popover.Root>
-      <Popover.Trigger
-        className="mn-figure"
-        aria-label={`Assessment coverage · ${num(data.assessed)} of ${num(data.eligible)} eligible`}
-      >
-        <span>
-          Assessed <small>{percent(data.coverage)}</small>
+      <Tooltip className="mn-count-tooltip" side="bottom" content={summary}>
+        <Popover.Trigger
+          className="mn-figure"
+          aria-label={`Assessment coverage · ${summary}`}
+        >
+          <span>Assessed</span>
+          <strong>{compact(data.assessed)}</strong>
+          <small>{percent(data.coverage)}</small>
           <ChevronDown size={12} />
-        </span>
-        <strong>{num(data.assessed)}</strong>
-      </Popover.Trigger>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Content
         className="mn-filters mn-coverage"
         align="start"
