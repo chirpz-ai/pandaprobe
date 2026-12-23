@@ -1,6 +1,6 @@
 /** Bounded density contours over individual records or weighted server bins. */
 import type { Metric, Point } from "@/lib/api/miner";
-import { WORLD, type Tile } from "./geometry";
+import { WORLD, primaryIndex, type Tile } from "./geometry";
 
 const cols = 100,
   rows = 80,
@@ -111,7 +111,7 @@ export function contours(tiles: Tile[]) {
   >();
   for (const tile of tiles) {
     for (let i = 0; i < tile.flags.length; i++) {
-      const f = tile.families[(tile.flags[i] >> 10) & 7];
+      const f = tile.families[primaryIndex(tile.flags[i])];
       if (!f) continue;
       if (!grids.has(f))
         grids.set(f, {
