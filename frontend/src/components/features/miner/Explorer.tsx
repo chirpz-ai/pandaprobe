@@ -3,14 +3,17 @@ import dynamic from "next/dynamic";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import {
   Activity,
+  ArrowLeft,
   ArrowLeftRight,
   ChevronRight,
   Clock3,
+  Focus,
   Map as MapIcon,
   Pickaxe,
   Table2,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { queryKeys } from "@/lib/query/keys";
@@ -32,6 +35,7 @@ import {
   Segments,
   compact,
   duration,
+  flaggedGradient,
   labels,
   num,
   percent,
@@ -367,13 +371,24 @@ export function Explorer({ api, status, refresh }: Props) {
     start: since("7d"),
   }));
   const [mode, setMode] = useState<Mode>("map");
+  const tableTrigger = useRef<Element | null>(null);
+  const focusGrid = useCallback((grid: HTMLDivElement | null) => {
+    if (!grid) return;
+    // Only move focus on entry, and only if the user hasn't moved on while loading.
+    const trigger = tableTrigger.current;
+    tableTrigger.current = null;
+    if (
+      trigger &&
+      document.activeElement === (trigger.isConnected ? trigger : document.body)
+    )
+      grid.focus({ preventScroll: true });
+  }, []);
   const [links, setLinks] = useState(false);
   const [hover, setHover] = useState<string>();
   const [lane, setLane] = useState<InboxLane>("active");
   const [issue, setIssue] = useState<string>();
   const [node, setNode] = useState<number>();
-  // Following turns in the drawer must not switch on every path in the map.
-  const [following, setFollowing] = useState<number>();
+  const [sourceNode, setSourceNode] = useState<number>();
   const pendingFocus = useRef<string | undefined>(undefined);
   const [step, setStep] = useState<number | null>(null);
   const [play, setPlay] = useState(false);
@@ -499,6 +514,7 @@ export function Explorer({ api, status, refresh }: Props) {
   }, [play, step, trend.length, data, refreshing]);
   function select(item?: Issue) {
     pendingFocus.current = undefined;
+    setSourceNode(undefined);
     if (!item && filter.issue) change({ issue: undefined });
     setIssue(item?.id);
     setHover(undefined);
@@ -512,7 +528,7 @@ export function Explorer({ api, status, refresh }: Props) {
     setStep(null);
     setPlay(false);
     setHover(undefined);
-    setFollowing(undefined);
+    setSourceNode(undefined);
     setComparisonView(undefined);
     setNode(undefined);
     pendingFocus.current = undefined;
@@ -543,7 +559,7 @@ export function Explorer({ api, status, refresh }: Props) {
     setLane("active");
     setFilter({ kind: filter.kind, start: since("7d") });
     pendingFocus.current = undefined;
-    setFollowing(undefined);
+    setSourceNode(undefined);
     setStep(null);
     setPlay(false);
     setIssue(undefined);
@@ -580,6 +596,7 @@ export function Explorer({ api, status, refresh }: Props) {
   }
   function clearArea() {
     selection.reset();
+    if (!filter.selection) return;
     change({ selection: undefined });
     controller.fly(beforeArea.current);
   }
@@ -615,6 +632,8 @@ export function Explorer({ api, status, refresh }: Props) {
     },
   };
   function chooseMode(next: Mode) {
+    tableTrigger.current =
+      next === "table" && mode !== "table" ? document.activeElement : null;
     if (next === "compare") {
       change(comparison === "releases" ? { release: undefined } : {});
       setReleaseA("");
@@ -622,7 +641,24 @@ export function Explorer({ api, status, refresh }: Props) {
     }
     setMode(next);
   }
-  const table = () => setMode("table");
+  const table = () => chooseMode("table");
+  function showRelatedIssue(id: string) {
+    setNode(undefined);
+    setMode("map");
+    const leaveIsolation = filter.issue && filter.issue !== id;
+    const item =
+      !comparisonView && !leaveIsolation && issues.find((i) => i.id === id);
+    if (comparisonView) {
+      const { start, end, release } = comparisonView;
+      change({ start, end, release, issue: undefined }, end ? "custom" : range);
+    } else if (leaveIsolation) change({ issue: undefined });
+    if (item) select(item);
+    else {
+      pendingFocus.current = id;
+      setIssue(id);
+    }
+    setSourceNode(node);
+  }
   const filtered = !!(
     filter.quality ||
     filter.workflow ||
@@ -641,6 +677,7 @@ export function Explorer({ api, status, refresh }: Props) {
     issues: focus && !chosen ? [focus, ...issues] : issues,
     hover: hover ?? issue,
     selected: node,
+    sourceNode: mode === "map" && focus && !refreshing ? sourceNode : undefined,
     ...controller,
     links: links && view.kind === "trace",
     onIssue: select,
@@ -661,10 +698,95 @@ export function Explorer({ api, status, refresh }: Props) {
     filter.selection
   );
   const canReset = !!(filtered || issue || hasSelection);
-  // Keep lasso actions and error recovery accessible even without a map header.
-  const separateRow = hasSelection || expired || !data || extra.isError;
+  // Recovery actions must stay accessible even when the workspace is missing.
+  const separateRow =
+    areaExpired || expired || !data || extra.isError || selection.isError;
+  const areaSummary =
+    selection.data &&
+    `${num(selection.data.total)} selected · ${num(selection.data.counts.flagged ?? 0)} flagged`;
   const breadcrumbs = canReset && (
     <div className="mn-breadcrumbs">
+      {hasSelection && (
+        <div className="mn-area-actions">
+          {selection.isPending && <span role="status">Counting area…</span>}
+          {elapsed && !filter.selection && <span>Selection expired.</span>}
+          {selection.data && !filter.selection && !elapsed && (
+            <>
+              <strong title={areaSummary}>
+                <span aria-hidden="true">
+                  {compact(selection.data.total)}
+                  <span className="mn-area-caption"> selected</span>
+                  <span className="mn-area-flags">
+                    {" "}
+                    · {compact(selection.data.counts.flagged ?? 0)} flagged
+                  </span>
+                </span>
+                <span className="sr-only">{areaSummary}</span>
+              </strong>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="border-warning/30 px-2 text-warning hover:border-warning/60"
+                aria-label="Isolate selection"
+                title="Isolate selection"
+                onClick={() =>
+                  isolateArea(
+                    selection.data!.handle,
+                    selection.variables!.points,
+                  )
+                }
+              >
+                <Focus size={13} />
+                <span>
+                  Isolate<span> selection</span>
+                </span>
+              </Button>
+            </>
+          )}
+          {filter.selection && !areaExpired && (
+            <span title="2 min limit">
+              {trackArea ? "Live area" : "Selected area"}
+              <span className="mn-area-flags"> · 2 min limit</span>
+            </span>
+          )}
+          {httpCode(selection.error) === 409 &&
+          data &&
+          selection.variables &&
+          !selection.variables.follow ? (
+            <>
+              <span role="status">The map changed while you selected.</span>
+              <button className="mn-btn" onClick={followOutline}>
+                Follow this area live
+              </button>
+            </>
+          ) : (
+            selection.error && <Failure error={selection.error} retry={reset} />
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="border-warning/30 px-2 text-warning hover:border-warning/60"
+            onClick={clearArea}
+            aria-label="Clear selection"
+            title="Clear selection (Esc)"
+          >
+            <X size={13} />{" "}
+            <span>
+              Clear<span> selection</span>
+            </span>
+          </Button>
+        </div>
+      )}
+      {sourceNode !== undefined && (
+        <button
+          className="mn-link"
+          onClick={() => setNode(sourceNode)}
+          aria-label={`Reopen ${view.kind} #${sourceNode}`}
+        >
+          <ArrowLeft size={13} />
+          {view.kind === "trace" ? "Trace" : "Session"} #{sourceNode}
+        </button>
+      )}
       {focus && (
         <>
           <ChevronRight size={13} />
@@ -703,57 +825,6 @@ export function Explorer({ api, status, refresh }: Props) {
         <button onClick={() => change({ metric: undefined })}>
           {filter.metric.replaceAll("_", " ")} <X size={12} />
         </button>
-      )}
-      {selection.isPending && <span role="status">Counting area…</span>}
-      {elapsed && !filter.selection && (
-        <button onClick={() => selection.reset()}>
-          Selection expired. Clear <X size={12} />
-        </button>
-      )}
-      {selection.data && !filter.selection && !elapsed && (
-        <>
-          <strong>
-            {num(selection.data.total)} selected ·{" "}
-            {num(selection.data.counts.flagged ?? 0)} flagged
-          </strong>
-          <button
-            className="mn-btn"
-            onClick={() =>
-              isolateArea(selection.data!.handle, selection.variables!.points)
-            }
-          >
-            Isolate selection
-          </button>
-          <button onClick={() => selection.reset()} aria-label="Clear lasso">
-            <X size={14} />
-          </button>
-        </>
-      )}
-      {filter.selection && (
-        <button onClick={clearArea}>
-          {areaExpired
-            ? "Clear selection"
-            : trackArea
-              ? "Live area · 2 min limit"
-              : "Selected area · 2 min limit"}{" "}
-          <X size={12} />
-        </button>
-      )}
-      {httpCode(selection.error) === 409 &&
-      data &&
-      selection.variables &&
-      !selection.variables.follow ? (
-        <>
-          <span role="status">The map changed while you selected.</span>
-          <button className="mn-btn" onClick={followOutline}>
-            Follow this area live
-          </button>
-          <button onClick={() => selection.reset()} aria-label="Clear lasso">
-            <X size={14} />
-          </button>
-        </>
-      ) : (
-        selection.error && <Failure error={selection.error} retry={reset} />
       )}
       {extra.isError && issue && (
         <button onClick={() => select()}>
@@ -848,20 +919,16 @@ export function Explorer({ api, status, refresh }: Props) {
           >
             <div className="mn-explorer">
               <div className="mn-visual-head">
-                <div className="mn-row">
-                  <h3>
-                    {view.kind === "trace" ? "Trace" : "Session"}{" "}
-                    {mode === "table" ? "table" : "map"}
-                  </h3>
-                  {mode !== "table" && (
-                    <span
-                      className="mn-layout-info"
-                      title="Distance across groups has no statistical meaning. Positions are stable by issue and target."
-                    >
-                      Layout v{data.layout}
-                    </span>
-                  )}
-                </div>
+                <h3
+                  title={
+                    mode === "table"
+                      ? undefined
+                      : "Positions are stable by issue and target. Distance across groups has no statistical meaning."
+                  }
+                >
+                  {view.kind === "trace" ? "Trace" : "Session"}{" "}
+                  {mode === "table" ? "table" : "map"}
+                </h3>
                 {!separateRow && breadcrumbs}
                 {mode === "compare" && (
                   <ExplorerSelect<"releases" | "time">
@@ -984,6 +1051,7 @@ export function Explorer({ api, status, refresh }: Props) {
               ) : mode === "table" ? (
                 <NodeTable
                   key={JSON.stringify(displayedFilter)}
+                  gridRef={focusGrid}
                   api={api}
                   view={view}
                   total={data.eligible}
@@ -991,7 +1059,11 @@ export function Explorer({ api, status, refresh }: Props) {
                   refresh={refresh}
                 />
               ) : (
-                <Population {...map} onDrawingChange={setDrawing} />
+                <Population
+                  {...map}
+                  onDrawingChange={setDrawing}
+                  onClearSelection={clearArea}
+                />
               )}
               {data.eligible > 0 && mode !== "table" && (
                 <div className="mn-legend">
@@ -1000,7 +1072,7 @@ export function Explorer({ api, status, refresh }: Props) {
                     Passed
                   </span>
                   <span>
-                    <i />
+                    <i style={{ background: flaggedGradient }} />
                     Flagged
                   </span>
                   <span>
@@ -1071,47 +1143,16 @@ export function Explorer({ api, status, refresh }: Props) {
           )}
           {node !== undefined && (
             <NodeDrawer
-              key={node}
               api={api}
               id={node}
               view={comparisonView ?? view}
-              links={links || following === node}
+              links={links}
               onClose={() => {
                 setComparisonView(undefined);
-                setFollowing(undefined);
                 setNode(undefined);
               }}
-              inspect={(id) => {
-                setFollowing(id);
-                setNode(id);
-              }}
-              showIssue={(id) => {
-                setFollowing(undefined);
-                setNode(undefined);
-                setMode("map");
-                if (comparisonView) {
-                  const { start, end, release } = comparisonView;
-                  change(
-                    { start, end, release, issue: undefined },
-                    end ? "custom" : range,
-                  );
-                  pendingFocus.current = id;
-                  setIssue(id);
-                  return;
-                }
-                if (filter.issue && filter.issue !== id) {
-                  change({ issue: undefined });
-                  pendingFocus.current = id;
-                  setIssue(id);
-                  return;
-                }
-                const item = issues.find((i) => i.id === id);
-                if (item) select(item);
-                else {
-                  pendingFocus.current = id;
-                  setIssue(id);
-                }
-              }}
+              inspect={setNode}
+              showIssue={showRelatedIssue}
             />
           )}
         </>
