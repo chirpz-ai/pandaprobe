@@ -1,5 +1,6 @@
 /** Pure orthographic transforms shared by overlay labels, picking, lasso and tile requests. */
 import type { Bounds, Metric, Point, Quality } from "@/lib/api/miner";
+import { metricBits } from "../../../lib/constants/minerMetrics";
 
 export const WORLD = 65536;
 export const HOME = { x: WORLD / 2, y: WORLD / 2, zoom: 0 };
@@ -119,7 +120,7 @@ export type TileHeader = {
   secondary?: Record<string, number[]>;
   secondary_truncated?: boolean;
   status: Quality[];
-  metrics: Record<Metric, number>;
+  metrics: Partial<Record<Metric, number>>;
   records: number;
 };
 type Bin = { counts: Partial<Record<Quality, number>>; total: number };
@@ -129,7 +130,7 @@ export type Tile = {
   header: TileHeader;
   positions: Float32Array;
   values: Float64Array;
-  flags: Uint16Array;
+  flags: Uint32Array;
   groups: Uint16Array;
   families: Metric[];
 };
@@ -145,6 +146,13 @@ export type Hit = {
   issue?: string;
   severe: boolean;
 };
+// Normalize both wire formats to a 32-bit word when decoding. Rendering
+// and picking use identical family and severity bits at every zoom level.
+export const SEVERE = 1 << 29;
+export const primaryIndex = (word: number) => (word >>> 24) & 31;
+export const failureMask = (word: number) => (word >>> 4) & 0xfffff;
+export const paintKey = (word: number) => (word & 15) | ((word >>> 24) << 4);
+
 export function decodeTile(
   data: ArrayBuffer,
   snapshot: string,
@@ -159,6 +167,8 @@ export function decodeTile(
     new TextDecoder().decode(new Uint8Array(data, 4, offset - 4)),
   ) as TileHeader;
   const count = header.records;
+  const wide = header.format === 2;
+  const stride = wide ? 18 : 16;
   const [z, x, y] = key.split("/").map(Number);
   const size = WORLD >> z;
   const bounds = [x * size, y * size, (x + 1) * size, (y + 1) * size];
@@ -171,13 +181,13 @@ export function decodeTile(
     "stale",
   ]);
   if (
-    header.format !== 1 ||
+    (!wide && header.format !== 1) ||
     header.layout !== 1 ||
     snapshot !== header.snapshot ||
     !Number.isSafeInteger(count) ||
     count < 0 ||
     count > (header.aggregate ? 500000 : 50000) ||
-    count * 16 + offset !== data.byteLength ||
+    count * stride + offset !== data.byteLength ||
     !Array.isArray(header.status) ||
     !Array.isArray(header.groups) ||
     typeof header.aggregate !== "boolean" ||
@@ -186,7 +196,9 @@ export function decodeTile(
     !Array.isArray(header.bounds) ||
     header.bounds.length !== 4 ||
     !bounds.every((n, i) => n === header.bounds[i]) ||
-    !header.metrics
+    !header.metrics ||
+    typeof header.metrics !== "object" ||
+    Array.isArray(header.metrics)
   )
     throw bad;
   if (header.secondary !== undefined) {
@@ -217,31 +229,45 @@ export function decodeTile(
   }
   const positions = new Float32Array(count * 2),
     values = new Float64Array(count),
-    flags = new Uint16Array(count),
+    flags = new Uint32Array(count),
     groups = new Uint16Array(count);
   const families: Metric[] = [];
+  let supported = 0;
   for (const [metric, bit] of Object.entries(header.metrics)) {
-    if (![1, 2, 4, 8, 16, 32].includes(bit) || families[1 + Math.log2(bit)])
+    if (
+      !Object.hasOwn(metricBits, metric) ||
+      metricBits[metric as Metric] !== bit ||
+      (!wide && bit > 32) ||
+      bit >= 1 << 20 ||
+      supported & bit
+    )
       throw bad;
     families[1 + Math.log2(bit)] = metric as Metric;
+    supported |= bit;
   }
   let total = 0;
   for (let i = 0; i < count; i++) {
-    const p = offset + 16 * i;
+    const p = offset + stride * i;
     positions[i * 2] = buf.getUint16(p, true);
     positions[i * 2 + 1] = buf.getUint16(p + 2, true);
     // Read a uint64 without allocating a bigint per instance. Reject unsafe JS handles.
     const value =
       buf.getUint32(p + 4, true) + 4294967296 * buf.getUint32(p + 8, true);
-    const word = buf.getUint16(p + 12, true),
-      group = buf.getUint16(p + 14, true);
-    const primary = (word >> 10) & 7;
+    const raw = wide
+      ? buf.getUint32(p + 12, true)
+      : buf.getUint16(p + 12, true);
+    if (wide ? raw >>> 30 : raw >>> 14) throw bad;
+    const word = wide
+      ? raw
+      : (raw & 0x3ff) | (((raw >>> 10) & 7) << 24) | (raw & 8192 ? SEVERE : 0);
+    const group = buf.getUint16(p + stride - 2, true);
+    const primary = primaryIndex(word);
     if (
       !value ||
       !Number.isSafeInteger(value) ||
       !header.status[word & 15] ||
       group > header.groups.length ||
-      word >> 14 ||
+      (failureMask(word) & ~supported) !== 0 ||
       (primary && !families[primary]) ||
       positions[i * 2] < bounds[0] ||
       positions[i * 2] >= bounds[2] ||
@@ -266,10 +292,10 @@ export function hit(tile: Tile, i: number): Hit {
     value: tile.values[i],
     aggregate: tile.header.aggregate,
     quality: tile.header.status[word & 15],
-    metric: tile.families[(word >> 10) & 7],
-    mask: (word >> 4) & 63,
+    metric: tile.families[primaryIndex(word)],
+    mask: failureMask(word),
     issue: tile.header.groups[tile.groups[i] - 1],
-    severe: !!(word & 8192),
+    severe: !!(word & SEVERE),
   };
 }
 export function issuePoints(tiles: Tile[], issue: string): Point[] {
@@ -334,7 +360,7 @@ export function densityLayer(tile: Tile): Tile {
     bin.counts[status] = (bin.counts[status] ?? 0) + n;
     bin.total += n;
     const rank =
-      tile.flags[i] & 8192
+      tile.flags[i] & SEVERE
         ? 4
         : status === "flagged"
           ? 3
@@ -358,7 +384,7 @@ export function densityLayer(tile: Tile): Tile {
   const length = bins.length;
   const positions = new Float32Array(length * 2),
     values = new Float64Array(length),
-    flags = new Uint16Array(length);
+    flags = new Uint32Array(length);
   for (let j = 0; j < length; j++) {
     const i = choice[j];
     positions[2 * j] = tile.positions[2 * i];
