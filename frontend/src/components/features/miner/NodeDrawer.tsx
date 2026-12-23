@@ -93,8 +93,20 @@ function CheckResult({ item }: { item: MetricResult }) {
             Expected tools were unavailable. This selection diagnostic has no
             pass threshold and does not affect the trace verdict.
           </p>
+        ) : item.score === null ? (
+          <p>
+            The judge found no applicable questions. This check has no score and
+            cannot pass or fail.
+          </p>
         ) : (
           <>
+            {item.metric_name === "confidence" && (
+              <p>
+                This score grades the agent’s actions on a 0–10 scale,
+                normalized to 0–1. Provider confidence describes the judge’s
+                answer.
+              </p>
+            )}
             <div className="mn-scorebar">
               <i style={{ width: percent(item.score, 3) }} />
               <b style={{ left: percent(item.threshold, 3) }} />
@@ -106,7 +118,7 @@ function CheckResult({ item }: { item: MetricResult }) {
             </p>
             <p>
               {item.risk === null
-                ? "Uncalibrated. Confidence summarizes the answers."
+                ? "Uncalibrated. Compatibility confidence summarizes the judge’s answers."
                 : "Calibrated risk " +
                   percent(item.risk) +
                   (item.calibration_revision
@@ -124,8 +136,11 @@ function CheckResult({ item }: { item: MetricResult }) {
                 : q.type === "score"
                   ? "Rating"
                   : "Choice"}{" "}
-              · weight {q.weight} · credit {percent(q.credit)} · Provider
-              confidence {percent(q.confidence)}
+              · weight {q.weight} ·{" "}
+              {q.credit === null
+                ? "Inapplicable"
+                : "credit " + percent(q.credit)}{" "}
+              · Provider confidence {percent(q.confidence)}
             </span>
             <p>
               {q.instructions
@@ -148,7 +163,7 @@ function CheckResult({ item }: { item: MetricResult }) {
                     ? l
                       ? "No"
                       : "Yes"
-                    : (q.levels?.[l] ?? l)}
+                    : (q.order?.[l] ?? q.levels?.[l] ?? l)}
                 </span>
                 <i>
                   <i style={{ width: percent(v, 3) }} />
@@ -168,7 +183,6 @@ type Props = {
   api: MinerApi;
   view: View;
   id: number;
-  light: boolean;
   links: boolean;
   onClose: () => void;
   inspect: (id: number) => void;
@@ -266,7 +280,7 @@ function Conversation({
 }
 
 export function NodeDrawer(props: Props) {
-  const { view, id, api, light, onClose, showIssue } = props;
+  const { view, id, api, onClose, showIssue } = props;
   const base = useProjectPath();
   const [evaluation, setEvaluation] = useState(false);
   const overview = useRef<HTMLHeadingElement>(null);
@@ -313,10 +327,7 @@ export function NodeDrawer(props: Props) {
     >
       <Dialog.Portal>
         <Dialog.Overlay className="mn-shade" />
-        <Dialog.Content
-          className="miner mn-drawer ph-no-capture"
-          data-theme={light ? "light" : "dark"}
-        >
+        <Dialog.Content className="miner mn-drawer ph-no-capture">
           <div className="mn-drawer-head">
             <div>
               <Dialog.Title>
@@ -484,7 +495,7 @@ export function NodeDrawer(props: Props) {
                     <b>{ref.handle}</b>
                     <span>
                       {ref.turn ? "Turn " + ref.turn + " · " : ""}
-                      {ref.operation ?? "Trace"} / {ref.field}
+                      {ref.operation ?? ref.span_kind ?? "Trace"} / {ref.field}
                       <small>
                         {ref.status} · {ref.availability ?? "available"}
                         {ref.span_id ? " · " + ref.span_id : ""}
@@ -521,12 +532,6 @@ export function NodeDrawer(props: Props) {
                         <>
                           <dt>Provider revision</dt>
                           <dd>{data.provider_revision}</dd>
-                        </>
-                      )}
-                      {data.adapter && (
-                        <>
-                          <dt>Adapter</dt>
-                          <dd>{data.adapter}</dd>
                         </>
                       )}
                       <dt>Bundle</dt>
