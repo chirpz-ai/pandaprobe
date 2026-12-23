@@ -7,12 +7,21 @@ import {
   Filter as FilterIcon,
   GitBranch,
   Layers3,
+  type LucideIcon,
   Network,
   Pause,
   Play,
   RotateCcw,
   X,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/Select";
 import type {
   Filter,
   Metric,
@@ -44,6 +53,90 @@ type Props = {
   change: (input: Partial<Filter>, range?: Range) => void;
   reset: () => void;
 };
+
+export function ResetButton({
+  reset,
+  disabled,
+}: {
+  reset: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      className="mn-reset h-[30px] gap-1.5 border-warning/30 px-2 text-warning hover:border-warning/60"
+      onClick={reset}
+      disabled={disabled}
+      aria-label="Reset"
+      title="Reset filters and selection"
+    >
+      <RotateCcw size={13} />
+      <span>Reset</span>
+    </Button>
+  );
+}
+
+export function ExplorerSelect<T extends string>({
+  name,
+  icon: Icon,
+  title,
+  value,
+  choices,
+  onChange,
+}: {
+  name: string;
+  icon?: LucideIcon;
+  title?: string;
+  value: T;
+  choices: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  // Radix reserves the empty string. Keep "all" distinct from any real value.
+  const index = choices.findIndex(([key]) => key === value);
+  return (
+    <Select
+      value={String(index)}
+      onValueChange={(i) => onChange(choices[Number(i)][0])}
+    >
+      <SelectTrigger
+        aria-label={name}
+        title={title}
+        className="mn-explorer-select h-[30px] w-auto min-w-0 gap-2 px-2 text-xs [&>span]:truncate"
+      >
+        {Icon && (
+          <Icon size={13} aria-hidden="true" className="text-text-dim" />
+        )}
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent
+        className="ph-no-capture max-h-[min(24rem,var(--radix-select-content-available-height))] max-w-[min(24rem,calc(100vw-1rem))] [overflow-wrap:anywhere]"
+        collisionPadding={8}
+      >
+        {choices.map(([key, label], i) => (
+          <SelectItem key={key} value={String(i)}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function filterChoices(
+  all: string,
+  values?: string[],
+  selected?: string,
+): [string, string][] {
+  const choices: [string, string][] = [["", all]];
+  const available = new Set(values);
+  if (selected) available.add(selected);
+  for (const value of available) {
+    if (value) choices.push([value, value]);
+  }
+  return choices;
+}
+
 function TimeWindow({
   filter,
   range,
@@ -74,6 +167,7 @@ function TimeWindow({
       </Popover.Trigger>
       <Popover.Content
         className="mn-filters"
+        collisionPadding={12}
         align="start"
         sideOffset={6}
         aria-label="Time range"
@@ -165,46 +259,58 @@ export function ExploreControls({
       (s.provider_revision ?? "") === f.provider_revision,
   );
   const selected = versions[index];
+  const versionChoices: [string, string][] = [["", "All scoring versions"]];
+  if (f.spec && !selected)
+    versionChoices.push(["-1", "Selected · " + f.spec.slice(0, 8)]);
+  versions.forEach((v, i) => {
+    const label = `Policy ${v.policy_version} · ${v.spec.slice(0, 8)} · ${num(v.assessed)} scans`;
+    versionChoices.push([
+      String(i),
+      v.provider_revision ? label + " · " + v.provider_revision : label,
+    ]);
+  });
   return (
-    <div className="mn-controlset">
-      <TimeWindow range={range} filter={f} change={change} />
-      <label className="mn-select">
-        <Layers3 size={13} />
-        <span>{f.environment ?? "All environments"}</span>
-        <ChevronDown size={12} />
-        <select
-          aria-label="Environment"
-          value={f.environment ?? ""}
-          onChange={(e) => change({ environment: e.target.value || undefined })}
+    <>
+      {f.kind === "trace" && (
+        <button
+          className="mn-btn mn-connections"
+          role="switch"
+          aria-label="Show session connections"
+          aria-checked={links}
+          title="Show session connections · No events consumed"
+          onClick={() => setLinks(!links)}
         >
-          <option value="">All environments</option>
-          {(o?.environments ?? (f.environment ? [f.environment] : [])).map(
-            (env) => (
-              <option key={env} value={env}>
-                {env}
-              </option>
-            ),
-          )}
-        </select>
-      </label>
+          <Network size={14} />
+          <span className="mn-connections-label first-letter:uppercase">
+            <span className="mn-session-label">Session </span>connections
+          </span>
+          <span className="mn-switch-track">
+            <i />
+          </span>
+        </button>
+      )}
+      <TimeWindow range={range} filter={f} change={change} />
+      <ExplorerSelect
+        name="Environment"
+        icon={Layers3}
+        value={f.environment ?? ""}
+        choices={filterChoices(
+          "All environments",
+          o?.environments,
+          f.environment,
+        )}
+        onChange={(environment) =>
+          change({ environment: environment || undefined })
+        }
+      />
       {!comparingReleases && (
-        <label className="mn-select">
-          <GitBranch size={13} />
-          <span>{f.release ?? "All releases"}</span>
-          <ChevronDown size={12} />
-          <select
-            aria-label="Release"
-            value={f.release ?? ""}
-            onChange={(e) => change({ release: e.target.value || undefined })}
-          >
-            <option value="">All releases</option>
-            {(o?.releases ?? (f.release ? [f.release] : [])).map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ExplorerSelect
+          name="Release"
+          icon={GitBranch}
+          value={f.release ?? ""}
+          choices={filterChoices("All releases", o?.releases, f.release)}
+          onChange={(release) => change({ release: release || undefined })}
+        />
       )}
       <Popover.Root>
         <Popover.Trigger className="mn-btn">
@@ -212,7 +318,13 @@ export function ExploreControls({
           Filters {count > 0 && <b>{count}</b>}
           <ChevronDown size={12} />
         </Popover.Trigger>
-        <Popover.Content className="mn-filters" align="end" sideOffset={6}>
+        <Popover.Content
+          className="mn-filters"
+          aria-label="Filters"
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+        >
           <div className="mn-between">
             <h3>Failed checks</h3>
             <Popover.Close aria-label="Close filters">
@@ -241,24 +353,17 @@ export function ExploreControls({
               {family[m].name}
             </label>
           ))}
-          <label className="mn-field">
+          <div className="mn-field">
             Result
-            <select
+            <ExplorerSelect
+              name="Result"
               value={f.quality ?? ""}
-              onChange={(e) =>
-                change({
-                  quality: (e.target.value || undefined) as Quality | undefined,
-                })
+              choices={[["", "Any result"], ...Object.entries(labels)]}
+              onChange={(quality) =>
+                change({ quality: (quality as Quality) || undefined })
               }
-            >
-              <option value="">Any result</option>
-              {Object.entries(labels).map(([key, text]) => (
-                <option key={key} value={key}>
-                  {text}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
           <form
             key={f.workflow ?? ""}
             onSubmit={(e) => {
@@ -285,33 +390,20 @@ export function ExploreControls({
               </span>
             </div>
           </form>
-          <label className="mn-field">
+          <div className="mn-field">
             Scoring version
-            <select
-              aria-label="Scoring version"
+            <ExplorerSelect
+              name="Scoring version"
               value={f.spec ? String(index) : ""}
-              onChange={(event) =>
+              onChange={(version) =>
                 change(
                   scorerFilter(
-                    event.target.value === ""
-                      ? undefined
-                      : versions[Number(event.target.value)],
+                    version === "" ? undefined : versions[Number(version)],
                   ),
                 )
               }
-            >
-              <option value="">All scoring versions</option>
-              {f.spec && index < 0 && (
-                <option value="-1">Selected · {f.spec.slice(0, 8)}</option>
-              )}
-              {versions.map((v, i) => (
-                <option key={i} value={i}>
-                  Policy {v.policy_version} · {v.spec.slice(0, 8)} ·{" "}
-                  {num(v.assessed)} scans
-                  {v.provider_revision ? " · " + v.provider_revision : ""}
-                </option>
-              ))}
-            </select>
+              choices={versionChoices}
+            />
             {selected && (
               <span className="mn-hint">
                 {[selected.model, selected.extractor]
@@ -327,34 +419,16 @@ export function ExploreControls({
                 more.
               </span>
             )}
-          </label>
-          <div className="mn-between">
-            <button className="mn-link" onClick={reset}>
-              <RotateCcw size={12} /> Reset
-            </button>
+          </div>
+          <div className="mn-between mn-filter-actions">
+            <ResetButton reset={reset} />
             <Popover.Close className="mn-btn">
               Done <Check size={12} />
             </Popover.Close>
           </div>
         </Popover.Content>
       </Popover.Root>
-      {f.kind === "trace" && (
-        <button
-          className="mn-btn mn-connections"
-          role="switch"
-          aria-label="Show session connections"
-          aria-checked={links}
-          title="Show session connections · No events consumed"
-          onClick={() => setLinks(!links)}
-        >
-          <Network size={14} />
-          Session connections{" "}
-          <span>
-            <i />
-          </span>
-        </button>
-      )}
-    </div>
+    </>
   );
 }
 export function Timeline({
