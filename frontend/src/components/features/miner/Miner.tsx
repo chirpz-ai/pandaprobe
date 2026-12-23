@@ -194,11 +194,6 @@ export function Miner({ org, project }: Scope) {
               {state.state[0] + state.state.slice(1).toLowerCase()}
             </span>
           )}
-          {activated && state?.policy && (
-            <span className="mn-mode">
-              {state.policy.mode === "automatic" ? "Default" : "Custom"}
-            </span>
-          )}
         </div>
         <div className="mn-actions">
           {activated && section !== "usage" && (
@@ -232,7 +227,8 @@ export function Miner({ org, project }: Scope) {
               onClick={() => setSection("configure")}
               aria-label="Miner settings"
             >
-              <Settings2 size={15} /> Settings
+              <Settings2 size={15} />{" "}
+              <span className="mn-settings-label">Settings</span>
             </button>
           )}
           {controls}
