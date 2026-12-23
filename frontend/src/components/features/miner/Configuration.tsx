@@ -4,18 +4,21 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  CircleHelp,
+  ListChecks,
+  ChartNoAxesColumn,
+  Gauge,
+  Clock3,
   Database,
   LockKeyhole,
-  Orbit,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { CustomChecks, blocked } from "./CustomChecks";
 import { queryKeys } from "@/lib/query/keys";
 import type {
   Command,
-  Metric,
   MetricDefinition,
   MinerApi,
   Policy,
@@ -24,7 +27,6 @@ import type {
 } from "@/lib/api/miner";
 import {
   family,
-  metrics,
   defaultPolicy,
   MetricIcon,
   useEstimate,
@@ -33,7 +35,6 @@ import {
   num,
   usd,
   date,
-  readable,
 } from "./shared";
 
 type Props = {
@@ -79,6 +80,29 @@ export function Configuration(props: Props) {
       }
       definitions={definitions.data.items}
     />
+  );
+}
+
+function Option({
+  icon: Icon,
+  title,
+  children,
+  initiallyOpen,
+}: {
+  icon: typeof Gauge;
+  title: string;
+  children: ReactNode;
+  initiallyOpen?: boolean;
+}) {
+  return (
+    <details className="mn-option" open={initiallyOpen}>
+      <summary>
+        <Icon size={16} />
+        <span>{title}</span>
+        <ChevronDown size={15} />
+      </summary>
+      <div className="mn-option-body">{children}</div>
+    </details>
   );
 }
 
@@ -142,18 +166,7 @@ function ListField({
   );
 }
 
-function available(policy: Policy, metric: Metric) {
-  if (metric === "faithfulness" && !policy.share_retrieval)
-    return "Requires retrieval sharing";
-  if (
-    ["tool_correctness", "argument_correctness"].includes(metric) &&
-    !policy.share_tools
-  )
-    return "Requires tool sharing";
-  return null;
-}
-
-function normalized(policy: Policy): Policy {
+function normalized(policy: Policy, definitions: MetricDefinition[]): Policy {
   if (policy.mode === "automatic") {
     return {
       ...defaultPolicy,
@@ -168,13 +181,14 @@ function normalized(policy: Policy): Policy {
       share_retrieval: policy.share_retrieval,
     };
   }
-  const active = metrics.filter(
-    (m) => policy.metrics.includes(m) && !available(policy, m),
+  const enabled = definitions.filter(
+    (d) => policy.metrics.includes(d.metric_name) && !blocked(policy, d),
   );
+  const active = enabled.map((d) => d.metric_name);
   return {
     ...policy,
-    trace_enabled: active.some((m) => m !== "conversation_completeness"),
-    session_enabled: active.includes("conversation_completeness"),
+    trace_enabled: enabled.some((d) => d.scope === "trace"),
+    session_enabled: enabled.some((d) => d.scope === "session"),
     metrics: active,
     thresholds: Object.fromEntries(
       active
@@ -184,102 +198,114 @@ function normalized(policy: Policy): Policy {
   };
 }
 
+// Live samples end at midnight UTC on the server.
+function periodEnded(e: Estimate) {
+  return Date.parse(e.period_end) <= Date.parse(e.sample_end);
+}
+
 export function Quote({
   estimate: e,
-  editable = false,
+  compact = false,
 }: {
   estimate: Estimate;
-  editable?: boolean;
+  compact?: boolean;
 }) {
+  if (periodEnded(e))
+    return (
+      <p className="mn-warning" role="status">
+        The billing period ended on {date(e.period_end)}. A new estimate will be
+        available when the period renews.
+      </p>
+    );
+  if (e.example)
+    return (
+      <p role="status" className="text-pretty">
+        No estimate yet. No activity matched your settings in the last 7 days.
+      </p>
+    );
   return (
     <>
-      <div className="mn-quote-head">
-        <h3>{e.example ? "Example volume" : "Projected activity"}</h3>
+      {compact ? (
         <p>
-          {e.example
-            ? "No eligible activity from " +
-              date(e.sample_start) +
-              " to " +
-              date(e.sample_end) +
-              " UTC. " +
-              (editable
-                ? "Adjust the full-period example below."
-                : "This example uses illustrative volumes until a complete day of activity is available.")
-            : num(e.sample) +
-              " tasks observed · " +
-              date(e.sample_start) +
-              " – " +
-              date(e.sample_end) +
-              " UTC"}
+          Projected usage through {date(e.period_end)} UTC · {pricing(e)}
         </p>
-      </div>
+      ) : (
+        <div className="mn-quote-head">
+          <h3>Projected activity</h3>
+          <p>
+            {num(e.sample)} tasks observed · {date(e.sample_start)} –{" "}
+            {date(e.sample_end)} UTC
+          </p>
+        </div>
+      )}
       <dl className="mn-facts">
         <dt>Trace scans</dt>
         <dd>{num(e.trace_scans)}</dd>
-        <dt>Settled sessions</dt>
+        <dt>Settled session scans</dt>
         <dd>{num(e.session_scans)}</dd>
-        <dt>Additional events after cap</dt>
+        <dt>Additional events after limits</dt>
         <dd>{num(e.additional_events)}</dd>
-        <dt>Shared allowance</dt>
-        <dd>{e.allowance === null ? "Unlimited" : num(e.allowance)}</dd>
-        <dt>Projected baseline</dt>
-        <dd>{num(e.baseline)}</dd>
-        <dt>Overage without these scans</dt>
-        <dd>{usd(e.overage_without)}</dd>
-        <dt>Overage with these scans</dt>
-        <dd>{usd(e.overage_with)}</dd>
+        {compact ? (
+          <>
+            <dt>Estimated additional overage</dt>
+            <dd>{usd(e.incremental_overage)}</dd>
+          </>
+        ) : (
+          <>
+            <dt>Shared allowance</dt>
+            <dd>{e.allowance === null ? "Unlimited" : num(e.allowance)}</dd>
+            <dt>Projected baseline</dt>
+            <dd>{num(e.baseline)}</dd>
+            <dt>Overage without these scans</dt>
+            <dd>{usd(e.overage_without)}</dd>
+            <dt>Overage with these scans</dt>
+            <dd>{usd(e.overage_with)}</dd>
+          </>
+        )}
       </dl>
-      <div className="mn-price">
-        <span>Estimated additional overage</span>
-        <strong>+{usd(e.incremental_overage)}</strong>
-      </div>
-      <details className="mn-projection">
-        <summary>How we estimated usage</summary>
-        <dl className="mn-facts">
-          <dt>Full period before limits</dt>
-          <dd>{num(e.full_period_events)}</dd>
-          {!e.example && (
-            <>
-              <dt>Days with activity</dt>
-              <dd>{e.observed_days} of 7</dd>
-              <dt>Eligible traces in sample</dt>
-              <dd>{num(e.sample_eligible_traces ?? 0)}</dd>
-              <dt>Settled sessions in sample</dt>
-              <dd>{num(e.sample_eligible_sessions ?? 0)}</dd>
-              <dt>Likely reopens in sample</dt>
-              <dd>{num(e.sample_reopens ?? 0)}</dd>
-            </>
-          )}
-        </dl>
-        {e.daily_volume_scenarios && (
-          <p>
-            Repeating the quietest or busiest day through the reset would add
-            about {num(e.daily_volume_scenarios[0])}–
-            {num(e.daily_volume_scenarios[1])} events after limits. Actual usage
-            can fall outside this range.
-          </p>
-        )}
-        {!e.example && e.observed_days < 4 && (
-          <p className="mn-warning">
-            Only a few days of activity are available. Check your cap as traffic
-            grows.
-          </p>
-        )}
-        <p>
-          The baseline includes the organization’s existing activity,
-          reservations for this project and expected other usage. Both forecasts
-          use the same shared allowance.
-        </p>
-      </details>
-      <p className="mn-hint">
-        {e.plan === "DEVELOPMENT"
-          ? "Local Development uses your own provider key."
-          : e.plan === "ENTERPRISE"
-            ? "Your organization’s contract terms apply."
-            : usd(e.unit_price) + " per event above the shared allowance."}{" "}
-        {e.assumptions}
-      </p>
+      {!compact && (
+        <>
+          <div className="mn-price">
+            <span>Estimated additional overage</span>
+            <strong>+{usd(e.incremental_overage)}</strong>
+          </div>
+          <p className="mn-hint">{pricing(e)}</p>
+        </>
+      )}
     </>
+  );
+}
+
+function pricing(e: Estimate) {
+  if (e.plan === "DEVELOPMENT")
+    return "Local Development uses your own provider key. PandaProbe does not invoice you.";
+  if (e.plan === "ENTERPRISE")
+    return "Your organization’s contract terms apply.";
+  return usd(e.unit_price) + " per event above the shared allowance.";
+}
+
+function approvalText(plan: string | undefined, policy: Policy) {
+  const sharing = "I approve sharing selected data with Gemini and accept ";
+  if (!plan) return sharing + "the applicable charges.";
+  if (plan === "DEVELOPMENT")
+    return (
+      sharing +
+      (policy.uncapped
+        ? "uncapped provider charges."
+        : "charges on my provider account.")
+    );
+  if (policy.uncapped)
+    return (
+      sharing +
+      (plan === "ENTERPRISE"
+        ? "contract charges without a project cap."
+        : "uncapped pay-as-you-go charges.")
+    );
+  return (
+    sharing +
+    "overages within the " +
+    (policy.cap ? num(policy.cap) + "-event " : "") +
+    "project cap."
   );
 }
 
@@ -293,27 +319,18 @@ function PolicyEditor({
   onSave,
 }: Props & { initial: Policy; definitions: MetricDefinition[] }) {
   const [draft, setDraft] = useState(initial);
-  const [cap, setCap] = useState(initial.cap ?? 10000);
-  const [exampleTraces, setExampleTraces] = useState("10000");
-  const [exampleSessions, setExampleSessions] = useState("1000");
+  const [cap, setCap] = useState(initial.cap ?? defaultPolicy.cap);
   const [accepted, setAccepted] = useState("");
-  const policy = normalized(draft);
+  const policy = normalized(draft, definitions);
+  const selected = definitions.filter((d) =>
+    policy.metrics.includes(d.metric_name),
+  );
+  const needsPlan = selected.some((d) => d.requires.includes("plan"));
+  const needsSteps = selected.some((d) => d.requires.includes("steps"));
   const automatic = policy.mode === "automatic";
   const enabled = policy.trace_enabled || policy.session_enabled;
-  const volumes = [
-    policy.trace_enabled ? exampleTraces : "0",
-    policy.session_enabled ? exampleSessions : "0",
-  ];
-  const validVolumes = volumes.every(
-    (v) =>
-      v !== "" &&
-      Number.isInteger(Number(v)) &&
-      Number(v) >= 0 &&
-      Number(v) <= 1e9,
-  );
   const valid =
     enabled &&
-    validVolumes &&
     (policy.uncapped ||
       (Number.isInteger(policy.cap) &&
         Number(policy.cap) > 0 &&
@@ -326,24 +343,15 @@ function PolicyEditor({
     policy.trace_quiet_seconds <= 300 &&
     policy.session_quiet_seconds >= 60 &&
     policy.session_quiet_seconds <= 86400;
-  const quote = useEstimate(
-    api,
-    {
-      policy,
-      example_traces: Number(volumes[0]),
-      example_sessions: Number(volumes[1]),
-    },
-    valid,
-  );
+  const quote = useEstimate(api, { policy }, valid);
   const e = quote.data;
+  const expired = !!e && periodEnded(e);
   const fingerprint = JSON.stringify([
     policy,
     status.version,
     status.required_consent,
     status.requires_approval,
     e?.estimate_id,
-    exampleTraces,
-    exampleSessions,
   ]);
   const update = (values: Partial<Policy>) =>
     setDraft((prev) => ({ ...prev, ...values }));
@@ -353,36 +361,36 @@ function PolicyEditor({
       mode,
       metrics:
         mode === "custom" && !draft.metrics.length
-          ? metrics.filter(
-              (m) => m !== "conversation_completeness" || draft.session_enabled,
-            )
+          ? definitions
+              .filter(
+                (d) =>
+                  d.automatic && (d.scope === "trace" || draft.session_enabled),
+              )
+              .map((d) => d.metric_name)
           : draft.metrics,
     });
   }
   const first = !status.activated_at;
+  const ModeHeading = first ? "h2" : "h3";
   const ready =
     status.can_manage &&
-    status.enabled &&
     !busy &&
     status.pending === 0 &&
     quote.ready &&
+    !expired &&
     accepted === fingerprint;
   return (
-    <div className="mn-settings">
-      <div>
-        <h2>
-          {first
-            ? "Find recurring failures as traces arrive"
-            : "Miner settings"}
-        </h2>
-        <p className="mn-subtitle">
-          {first
-            ? "Miner checks finished traces and settled conversations in the background. Each flag links to the original execution so you can investigate it."
-            : "New settings apply to future work in this project. Threshold changes also update retained scores at no charge."}
-        </p>
-      </div>
+    <div className="mn-settings mn-setup">
+      {!first && (
+        <div>
+          <h2 className="text-base font-mono text-text">Miner settings</h2>
+          <p className="text-sm font-mono text-text-muted mt-0.5 leading-relaxed">
+            Scope changes cancel queued scans. Threshold changes update retained
+            scores at no charge.
+          </p>
+        </div>
+      )}
       <form
-        className="mn-config"
         onSubmit={(ev) => {
           ev.preventDefault();
           if (ready && e)
@@ -401,8 +409,12 @@ function PolicyEditor({
       >
         <fieldset disabled={!status.can_manage || busy} className="mn-options">
           <section>
-            <h3>How should Miner check this project?</h3>
-            <div className="mn-mode-picker">
+            <ModeHeading className="mn-mode-heading">Check mode</ModeHeading>
+            <div
+              className="mn-mode-picker"
+              role="group"
+              aria-label="Check mode"
+            >
               {(["automatic", "custom"] as const).map((mode) => (
                 <button
                   key={mode}
@@ -413,117 +425,64 @@ function PolicyEditor({
                   <strong>
                     {mode === "automatic" ? (
                       <>
-                        <Sparkles size={16} /> Automatic{" "}
+                        <Sparkles size={16} /> Default{" "}
                         <small>Recommended</small>
                       </>
                     ) : (
                       <>
                         <SlidersHorizontal size={16} /> Custom
+                        <small className="mn-mode-count">
+                          {definitions.length} checks
+                        </small>
                       </>
                     )}
                     {policy.mode === mode && <Check size={14} />}
                   </strong>
                   <span>
                     {mode === "automatic"
-                      ? "Choose checks from the evidence in each execution."
-                      : "Pick checks, thresholds, traffic and processing limits."}
+                      ? "Run up to six core checks."
+                      : `Choose from ${definitions.length} checks.`}
                   </span>
                 </button>
               ))}
             </div>
-            {automatic ? (
-              <>
-                <CheckField
-                  title="Check settled sessions"
-                  description="One additional event per completed session scan. Session connections are free with or without this option."
-                  checked={draft.session_enabled}
-                  onChange={(session_enabled) => update({ session_enabled })}
-                />
-                <details>
-                  <summary>
-                    <CircleHelp size={14} /> Which checks can run?{" "}
-                    <ChevronDown size={13} />
-                  </summary>
-                  {definitions.map((d) => (
-                    <div className="mn-check-info" key={d.metric_name}>
-                      <MetricIcon metric={d.metric_name} />
-                      <div>
-                        {family[d.metric_name].name}
-                        <p>
-                          {available(policy, d.metric_name) ??
-                            (d.scope === "session" && !policy.session_enabled
-                              ? "Session checks disabled"
-                              : "Requires " + readable(d.requires.join(", ")))}
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </details>
-              </>
-            ) : (
-              <div className="mn-check-list">
-                {definitions.map((d) => {
-                  const m = d.metric_name;
-                  const reason = available(policy, m);
-                  return (
-                    <div className="mn-check-item" key={m}>
-                      <CheckField
-                        disabled={!!reason}
-                        checked={policy.metrics.includes(m)}
-                        title={
-                          <span className="mn-row">
-                            <MetricIcon metric={m} />
-                            {family[m].name}
-                          </span>
-                        }
-                        description={
-                          reason ??
-                          (d.scope === "trace" ? "Trace" : "Session") +
-                            " · " +
-                            readable(d.requires.join(", "))
-                        }
-                        onChange={(yes) =>
-                          update({
-                            metrics: yes
-                              ? [...draft.metrics, m]
-                              : draft.metrics.filter((x) => x !== m),
-                          })
-                        }
-                      />
-                      <label className="mn-field">
-                        Threshold
-                        <input
-                          type="number"
-                          aria-label={family[m].name + " threshold"}
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          disabled={!policy.metrics.includes(m)}
-                          value={policy.thresholds[m] ?? d.threshold}
-                          onChange={(ev) =>
-                            update({
-                              thresholds: {
-                                ...draft.thresholds,
-                                [m]: Number(ev.target.value),
-                              },
-                            })
-                          }
-                        />
-                      </label>
-                    </div>
-                  );
-                })}
-                {!enabled && (
-                  <p className="mn-warning">
-                    Select at least one available check.
-                  </p>
-                )}
-              </div>
+            {!automatic && (
+              <CustomChecks
+                definitions={definitions}
+                draft={draft}
+                policy={policy}
+                update={update}
+              />
             )}
           </section>
+          {automatic && (
+            <Option icon={ListChecks} title="Default checks">
+              <CheckField
+                title="Check settled sessions"
+                description="Each session scan uses one event. Session connections are always free."
+                checked={draft.session_enabled}
+                onChange={(session_enabled) => update({ session_enabled })}
+              />
+              {definitions
+                .filter((d) => d.automatic)
+                .map((d) => (
+                  <div className="mn-check-info" key={d.metric_name}>
+                    <MetricIcon metric={d.metric_name} />
+                    <div>
+                      {family[d.metric_name].name}
+                      <p>
+                        {blocked(policy, d) ??
+                          (d.scope === "session" && !policy.session_enabled
+                            ? "Session checks disabled"
+                            : d.guidance)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+            </Option>
+          )}
           {!automatic && (
-            <section>
-              <h3>Traffic and timing</h3>
+            <Option icon={Clock3} title="Traffic and timing">
               <p className="mn-hint">
                 Projects share up to{" "}
                 {num(status.organization_throughput.requests_per_minute)}{" "}
@@ -585,18 +544,21 @@ function PolicyEditor({
                   }
                 />
               )}
-            </section>
+            </Option>
           )}
-          <section>
-            <h3>
-              <ShieldCheck size={15} /> Evidence and privacy
-            </h3>
+          <Option icon={ShieldCheck} title="Evidence and privacy">
             <p>
-              Selected user requests and visible replies go to the paid Gemini
-              Decision 2 API. PandaProbe keeps probabilities, checks and
-              references to your original traces. Sensitive fields are filtered
-              before dispatch. Exclude sensitive workflows explicitly.
+              Miner uses user requests and visible replies. Remove sensitive
+              free text at the source.
             </p>
+            {(needsPlan || needsSteps) && (
+              <p>
+                {needsPlan &&
+                  "Miner shares the recorded public plan when available. "}
+                {needsSteps &&
+                  "Miner also shares ordered step types, statuses and links between steps. It skips execution checks if a required step is withheld."}
+              </p>
+            )}
             <div className="mn-fields">
               <CheckField
                 title="Tool calls and results"
@@ -623,10 +585,6 @@ function PolicyEditor({
                 values={draft.excluded_fields ?? []}
                 onChange={(excluded_fields) => update({ excluded_fields })}
               />
-              <p>
-                Field exclusions apply at any depth. Free text may still contain
-                private information. Exclude sensitive traces at the source.
-              </p>
             </div>
             <details>
               <summary>
@@ -637,6 +595,12 @@ function PolicyEditor({
                 {JSON.stringify(
                   {
                     input: "Reserve a room for [redacted]",
+                    ...(needsPlan
+                      ? { plan: ["Check availability", "Reserve a room"] }
+                      : {}),
+                    ...(needsSteps
+                      ? { steps: [{ kind: "LLM", status: "OK", handle: "E1" }] }
+                      : {}),
                     ...(draft.share_tools
                       ? {
                           tools_called: [
@@ -654,17 +618,19 @@ function PolicyEditor({
                 )}
               </pre>
               <p>
-                This synthetic trace illustrates selected fields. The preview
-                uses local metadata and sends no traces to Gemini.
+                This example uses synthetic data. PandaProbe stores scores,
+                probabilities and references to your traces.
               </p>
             </details>
-          </section>
-          <section>
-            <h3>Project event cap</h3>
+          </Option>
+          <Option
+            icon={Gauge}
+            title="Project event cap"
+            initiallyOpen={status.reason === "project_cap"}
+          >
             <p>
-              The cap covers both types of Miner scans through{" "}
-              {e ? date(e.period_end) : "the end of this period"}. Ingestion and
-              manual evaluations are billed separately.
+              Each completed trace or session scan uses one event across all
+              checks. Ingestion and manual evaluations count separately.
             </p>
             <div className="mn-fields">
               <label className="mn-field">
@@ -685,14 +651,15 @@ function PolicyEditor({
               </label>
               <CheckField
                 title="No project cap"
-                description="Continue at the agreed overage rate."
+                description="Continue scanning at your plan’s rate."
                 checked={draft.uncapped}
                 onChange={(uncapped) =>
                   update({ uncapped, cap: uncapped ? null : cap })
                 }
               />
             </div>
-            {e && !draft.uncapped && (
+            {e?.example && !expired && <p>{pricing(e)}</p>}
+            {e && !expired && !draft.uncapped && cap !== e.recommended_cap && (
               <button
                 type="button"
                 className="mn-link"
@@ -701,73 +668,55 @@ function PolicyEditor({
                   update({ cap: e.recommended_cap });
                 }}
               >
-                Use recommended cap of {num(e.recommended_cap)}
+                Use {e.example ? "default" : "recommended"} cap of{" "}
+                {num(e.recommended_cap)}
               </button>
             )}
-          </section>
-        </fieldset>
-        <div className="mn-preview">
-          <div className="mn-preview-label">
-            <Orbit size={16} /> Usage preview{" "}
-            {e && <span>Through {date(e.period_end)}</span>}
-          </div>
-          {!validVolumes ? (
-            <p className="mn-warning" role="alert">
-              Enter whole example volumes between 0 and 1,000,000,000.
-            </p>
-          ) : !valid ? (
-            <p className="mn-warning">Review the selected checks and limits.</p>
-          ) : quote.isError ? (
+          </Option>
+          {quote.isError ? (
             <Failure error={quote.error} retry={() => quote.refetch()} />
-          ) : !e || quote.isPlaceholderData ? (
-            <Loading>Estimating usage…</Loading>
+          ) : expired ? (
+            <Option
+              icon={ChartNoAxesColumn}
+              title="Usage estimate"
+              initiallyOpen
+            >
+              <div className="mn-period-ended" role="status">
+                <span>
+                  {e.plan === "DEVELOPMENT"
+                    ? "The local Development period"
+                    : "The billing period"}{" "}
+                  ended on {date(e.period_end)}.{" "}
+                  {first ? "Activation" : "Saving changes"} requires a current
+                  period.
+                </span>
+                <button
+                  type="button"
+                  className="mn-btn"
+                  disabled={quote.isFetching}
+                  onClick={() => quote.refetch()}
+                >
+                  Refresh
+                </button>
+              </div>
+            </Option>
           ) : (
-            <Quote estimate={e} editable />
+            <Option icon={ChartNoAxesColumn} title="Usage estimate">
+              {!valid ? (
+                <p className="mn-warning">
+                  Review the selected checks and limits.
+                </p>
+              ) : !e ? (
+                <Loading>Estimating usage…</Loading>
+              ) : (
+                <Quote estimate={e} compact />
+              )}
+            </Option>
           )}
-          {e?.example && (
-            <div className="mn-fields">
-              <label className="mn-field">
-                Example traces
-                <input
-                  type="number"
-                  min={0}
-                  max={1e9}
-                  value={volumes[0]}
-                  disabled={!policy.trace_enabled}
-                  onChange={(ev) => setExampleTraces(ev.target.value)}
-                />
-              </label>
-              <label className="mn-field">
-                Example sessions
-                <input
-                  type="number"
-                  min={0}
-                  max={1e9}
-                  value={volumes[1]}
-                  disabled={!policy.session_enabled}
-                  onChange={(ev) => setExampleSessions(ev.target.value)}
-                />
-              </label>
-            </div>
-          )}
-          <p className="mn-hint">
-            On Startup, 95,000 other events plus 10,000 Miner scans exceed the
-            100,000 shared events by 5,000. At $0.004 per extra event, that adds
-            $20.
-          </p>
+        </fieldset>
+        <div className="mn-approval">
           {status.can_manage ? (
             <>
-              <CheckField
-                title={
-                  "I approve sharing this evidence with Gemini and accept " +
-                  (policy.uncapped
-                    ? "uncapped pay-as-you-go usage."
-                    : `overage charges up to the project cap of ${num(cap)} Miner events each billing period.`)
-                }
-                checked={accepted === fingerprint}
-                onChange={(on) => setAccepted(on ? fingerprint : "")}
-                disabled={!quote.ready || busy}
-              />
               {status.pending > 0 && (
                 <p className="mn-warning" role="status">
                   Pause Miner and let {num(status.pending)} authorized{" "}
@@ -776,19 +725,16 @@ function PolicyEditor({
                 </p>
               )}
               {!!error && <Failure error={error} />}
-              <button
-                type="submit"
-                disabled={!ready}
-                className="mn-btn mn-primary"
-              >
+              <CheckField
+                title={approvalText(e?.plan, policy)}
+                checked={accepted === fingerprint}
+                onChange={(on) => setAccepted(on ? fingerprint : "")}
+                disabled={!quote.ready || expired || busy}
+              />
+              <Button type="submit" disabled={!ready}>
                 {busy ? "Saving…" : first ? "Activate Miner" : "Save settings"}{" "}
                 <ArrowRight size={15} />
-              </button>
-              <p className="mn-hint">
-                {first
-                  ? "Only new activity will be scanned. You can pause at any time."
-                  : "Scope changes cancel unstarted work. Existing history requires a separate approval."}
-              </p>
+              </Button>
             </>
           ) : (
             <p className="mn-warning">
