@@ -78,7 +78,26 @@ test("Overview loads the project and shows individual records", async ({
     .evaluate((element) => getComputedStyle(element).backgroundColor);
   await expect(map).toHaveCSS("background-image", "none");
   await expect(map).toHaveCSS("background-color", base);
+  await expect(page.locator(".mn-visual-head")).not.toContainText(/Layout v\d/);
   await expect(page.locator(".mn-map-label").first()).toBeVisible();
+  for (const [label, token] of [
+    ["Task Completion", "--color-brand-red"],
+    ["Answer Relevancy", "--color-brand-blue"],
+    ["Tool Correctness", "--color-brand-yellow"],
+  ]) {
+    const swatch = await page
+      .locator(".mn-map-label")
+      .filter({ hasText: label })
+      .evaluate((element, name) => {
+        const style = getComputedStyle(element);
+        return [
+          style.getPropertyValue("--tone").trim(),
+          style.getPropertyValue(name).trim(),
+        ];
+      }, token);
+    expect(swatch[0]).toBeTruthy();
+    expect(swatch[0]).toBe(swatch[1]);
+  }
   await page.waitForTimeout(500);
   await capture(page, "map");
   await expect(
@@ -222,6 +241,7 @@ test("Explorer menus filter together, restore keyboard focus and reset", async (
   ).toBeFocused();
   await capture(page, "environment-menu");
   await page.keyboard.press("End");
+  await expect(page.getByRole("option", { name: "staging" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(environment).toHaveText("staging");
   await expect(environment).toBeFocused();
@@ -310,6 +330,62 @@ test("A slow filter keeps one frame until the map, counts and inbox are ready", 
   expect(
     calls.slice(start).filter((call) => call.includes("/map/")),
   ).toHaveLength(1);
+});
+
+test("Table focuses the active row, restores it after inspection and stops at the last page", async ({
+  page,
+}) => {
+  const pages: URLSearchParams[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/miner/nodes") pages.push(url.searchParams);
+  });
+  await visit(page, { total: 237 });
+  await ready(page, 237);
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  const grid = page.getByRole("grid");
+  const count = page.locator(".mn-table-footer > span");
+  const more = page.getByRole("button", { name: "Load more", exact: true });
+  await expect(grid).toBeFocused();
+  await expect(count).toHaveText("100 / 237 loaded");
+  await expect(more).toHaveCSS("color", "rgb(66, 136, 198)");
+  await expect(grid.getByRole("row", { selected: true })).toHaveCSS(
+    "box-shadow",
+    /rgb\(66, 136, 198\)/,
+  );
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Trace #1");
+  await expect(dialog).toHaveCSS("width", "500px");
+  await expect(
+    dialog.getByRole("link", { name: /Open trace waterfall/ }),
+  ).toHaveCSS("color", "rgb(66, 136, 198)");
+  await page.keyboard.press("Escape");
+  await expect(grid).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveAccessibleName("Trace #2");
+  await dialog.getByRole("button", { name: "Close inspection" }).click();
+  await expect(grid).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(count).toHaveText("200 / 237 loaded");
+  await more.click();
+  await expect(count).toHaveText("237 / 237 loaded");
+  await expect(more).toHaveCount(0);
+  await grid.press("End");
+  await expect(grid.getByRole("row", { selected: true })).toHaveAttribute(
+    "aria-rowindex",
+    "238",
+  );
+  expect(await grid.locator(".mn-table-row").count()).toBeLessThan(50);
+  expect(pages.map((params) => params.get("after"))).toEqual([
+    null,
+    "100",
+    "200",
+  ]);
+  expect(pages.every((params) => params.get("limit") === "100")).toBe(true);
+  expect(pages[0].get("snapshot")).toBeTruthy();
+  expect(new Set(pages.map((params) => params.get("snapshot"))).size).toBe(1);
 });
 
 test("Filtering a table waits for the new rows without loading a map", async ({
@@ -448,6 +524,8 @@ test("Browsers without WebGL can pan, identify a node and inspect its evidence",
   await expect(page.locator(".mn-point-tip")).toContainText("#2");
   await page.mouse.click(box.x + x, box.y + y);
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Trace #2");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("dialog")).toHaveCSS("width", "351px");
 });
 
 test("Default shows the six core checks and Custom saves all seventeen", async ({
@@ -573,7 +651,7 @@ test("Custom map preserves choice labels, high session bits, filters and accessi
     .getByRole("button", { name: /Representative/ })
     .click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: "Checks 1" }).click();
+  await dialog.locator(".mn-probability").nth(1).scrollIntoViewIfNeeded();
   await expect(dialog.locator(".mn-probability").nth(1)).toContainText(
     "No, a step was missing",
   );
@@ -604,6 +682,14 @@ test("Custom map preserves choice labels, high session bits, filters and accessi
     String(count + 1),
   );
   await expect(page.getByRole("grid")).toContainText("Turn Relevancy");
+  await page.getByRole("combobox", { name: "Review sample" }).click();
+  await expect(
+    page.getByRole("option", { name: "Passed checks" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "Conflicting outcomes" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
 });
 
 test("Recommended settings need only approval and activate for new traffic", async ({
@@ -1173,7 +1259,8 @@ test("Sessions connect adjacent turns without extra events and GPU picking follo
   const calls = await visit(page);
   const canvas = await ready(page);
   await expect(canvas).toHaveAttribute("data-segments", "0");
-  const toggle = page.getByRole("switch", { name: "Show session connections" });
+  const toggle = page.getByRole("switch", { name: "Show session paths" });
+  await expect(toggle).toHaveText("Session paths");
   await toggle.click();
   await expect(canvas).toHaveAttribute("data-segments", "5000");
   await expect(page.locator(".mn-links-status")).toContainText(
@@ -1196,6 +1283,9 @@ test("Sessions connect adjacent turns without extra events and GPU picking follo
   const drawer = page.getByRole("dialog");
   await expect(drawer).toHaveAccessibleName("Trace #" + id);
   await expect(drawer.getByText(/Turn \d/).first()).toBeVisible();
+  await drawer.getByRole("button", { name: "Hide adjacent turns" }).click();
+  await expect(drawer.getByRole("button", { name: "Next" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Show adjacent turns" }).click();
   const next = drawer.getByRole("button", { name: "Next" });
   const forward = await next.isEnabled();
   await (
@@ -1205,6 +1295,7 @@ test("Sessions connect adjacent turns without extra events and GPU picking follo
     "Trace #" + (Number(id) + (forward ? 1 : -1)),
   );
   await page.keyboard.press("Escape");
+  await expect(toggle).toBeChecked();
   await page.getByRole("button", { name: "Sessions", exact: true }).click();
   await ready(page, 3210);
   await expect(toggle).toHaveCount(0);
@@ -1214,6 +1305,39 @@ test("Sessions connect adjacent turns without extra events and GPU picking follo
   await expect(drawer).toHaveAccessibleName("Session #1");
   await expect(drawer.getByRole("link", { name: /Turn 2/ })).toBeVisible();
   expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
+});
+
+test("A related issue marks the inspected execution and keeps a way back to its evidence", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await visit(page);
+  await ready(page);
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await page.locator(".mn-table-row").first().click();
+  const drawer = page.getByRole("dialog", { name: "Trace #1" });
+  const title = drawer.getByRole("heading", { name: "Trace #1" });
+  await expect(title).toHaveCSS("font-size", "12px");
+  await expect(title).toHaveCSS("font-family", /Geist Mono/);
+  await expect(title.locator("..")).toHaveCSS("height", "48px");
+  await expect(
+    drawer.getByText("One additional event per selected metric."),
+  ).toBeVisible();
+  await drawer.getByRole("button", { name: /Inventory rejected/ }).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator(".mn-map-caption")).toContainText("4.4×");
+  const marker = page.locator(".mn-source-marker");
+  await expect(marker).toBeInViewport();
+  await expect(marker).toHaveCSS("pointer-events", "none");
+  const back = page.getByRole("button", { name: "Reopen trace #1" });
+  await capture(page, "related-trace");
+  await back.click();
+  await expect(drawer.getByText("Decision checks")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(back).toBeFocused();
+  await page.getByRole("button", { name: "All issues", exact: true }).click();
+  await expect(marker).toHaveCount(0);
+  await expect(back).toHaveCount(0);
 });
 
 test("Step through a conversation without enabling all paths, then clear isolation", async ({
@@ -1231,11 +1355,17 @@ test("Step through a conversation without enabling all paths, then clear isolati
   await drawer.getByRole("button", { name: "Next" }).click();
   await expect(drawer).toHaveAccessibleName("Trace #2");
   await expect(drawer.getByText("Turn 2", { exact: true })).toBeVisible();
+  await drawer.getByRole("button", { name: "Hide adjacent turns" }).click();
+  await expect(drawer.getByRole("button", { name: "Previous" })).toHaveCount(0);
+  const show = drawer.getByRole("button", { name: "Show adjacent turns" });
+  await expect(show).toHaveAttribute("aria-expanded", "false");
+  await show.press("Enter");
+  await expect(drawer.getByText("Turn 2", { exact: true })).toBeVisible();
   await drawer.getByRole("button", { name: "Next" }).click();
   await expect(drawer).toHaveAccessibleName("Trace #3");
   await page.keyboard.press("Escape");
   await expect(
-    page.getByRole("switch", { name: "Show session connections" }),
+    page.getByRole("switch", { name: "Show session paths" }),
   ).not.toBeChecked();
   await page.getByRole("button", { name: "Isolate", exact: true }).click();
   await ready(page, 210);
@@ -1259,6 +1389,67 @@ async function drawArea(page: Page) {
     await page.mouse.move(box.x + x, box.y + y, { steps: 2 });
   await page.mouse.up();
 }
+
+test("A lasso can be cleared without resetting other filters or the camera", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await visit(page);
+  await ready(page);
+  await chooseOption(page, "Environment", "staging");
+  const count = population(12840).filter((row) => row.env === "staging").length;
+  await ready(page, count);
+  const lasso = page.getByRole("button", { name: "Lasso selection" });
+  const outline = page.locator(".mn-outline");
+  const clear = page.getByRole("button", { name: "Clear selection" });
+  const caption = page.locator(".mn-map-caption");
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await lasso.click();
+  await page.keyboard.press("Escape");
+  await expect(lasso).toHaveAttribute("aria-pressed", "false");
+  await expect(caption).toContainText("1.7×");
+
+  const before = await page.locator(".mn-map").boundingBox();
+  await drawArea(page);
+  await expect(outline).toBeVisible();
+  const head = page.locator(".mn-visual-head");
+  await expect(head).toContainText("selected");
+  for (const name of ["Isolate selection", "Clear selection"]) {
+    const action = head.getByRole("button", { name });
+    await expect(action).toHaveCSS("color", "rgb(239, 180, 38)");
+    await expect(action).toBeInViewport({ ratio: 1 });
+  }
+  expect(await page.locator(".mn-map").boundingBox()).toEqual(before);
+  await capture(page, "lasso-clear");
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await expect(head).toContainText("Trace table");
+  await expect(
+    head.getByRole("button", { name: "Clear selection" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  await ready(page, count);
+  await clear.click();
+  await expect(outline).toHaveCount(0);
+  await expect(caption).toContainText("1.7×");
+  await drawArea(page);
+  await expect(outline).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(outline).toHaveCount(0);
+  await expect(clear).toHaveCount(0);
+  await expect(caption).toContainText("1.7×");
+
+  await page.getByRole("button", { name: "Fit population" }).click();
+  await drawArea(page);
+  await page.getByRole("button", { name: "Isolate selection" }).click();
+  await expect(page.getByText(/Selected area ·/)).toBeVisible();
+  await expect(page.locator(".mn-map")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await ready(page, count);
+  await expect(outline).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Environment" })).toHaveText(
+    "staging",
+  );
+});
 
 test("Live area follows the chosen outline after a new trace invalidates the snapshot", async ({
   page,
@@ -1286,7 +1477,8 @@ test("Live area follows the chosen outline after a new trace invalidates the sna
     follow_updates: true,
   });
   expect(request.postDataJSON()).not.toHaveProperty("snapshot");
-  const clear = page.getByRole("button", { name: /Live area/ });
+  await expect(page.getByText(/Live area ·/)).toBeVisible();
+  const clear = page.getByRole("button", { name: "Clear selection" });
   await expect(clear).toBeVisible();
   // The renderer can briefly have an empty index while changing snapshots.
   // Wait for the selected population the server actually returned.
@@ -1446,7 +1638,7 @@ test("Population beyond the point budget starts in aggregate mode and drills int
   const canvas = await ready(page, 0);
   await expect(canvas).toHaveAttribute("data-density", "true");
   await expect(page.locator(".mn-map-caption")).toContainText("Density bins");
-  await page.getByRole("switch", { name: "Show session connections" }).click();
+  await page.getByRole("switch", { name: "Show session paths" }).click();
   await expect(page.locator(".mn-links-status")).toContainText("Zoom in");
   await capture(page, "density");
   await page
@@ -1535,9 +1727,7 @@ test("Render fifty thousand individual records and measure redraws", async ({
   const drawRates = [];
   for (const connected of [false, true]) {
     if (connected) {
-      await page
-        .getByRole("switch", { name: "Show session connections" })
-        .click();
+      await page.getByRole("switch", { name: "Show session paths" }).click();
       await expect(canvas).toHaveAttribute("data-segments", "5000");
       await capture(page, "fifty-links");
     }
@@ -1664,7 +1854,7 @@ test("Revoking an active project clears cached points, receipts and header contr
   };
   await page.route((url) => url.pathname === "/miner", blocked);
   await page.route((url) => url.pathname === "/miner/session-links", blocked);
-  await page.getByRole("switch", { name: "Show session connections" }).click();
+  await page.getByRole("switch", { name: "Show session paths" }).click();
   await expect(page.getByText("Unlock Miner")).toBeVisible();
   await expect(
     page.locator(".mn-meter, .mn-map, .mn-issue-row, .mn-state"),
@@ -1909,18 +2099,15 @@ test("Follow evidence to the selected span and identify missing references", asy
   await expect(dialog.locator(".mn-diagnostic")).toContainText(
     "followed by a success claim",
   );
-  await dialog.getByRole("button", { name: "Checks 1" }).click();
-  await expect(
-    dialog.getByRole("heading", { name: "Decision checks" }),
-  ).toBeFocused();
-  await dialog.getByRole("button", { name: "Versions" }).click();
-  await expect(
-    dialog.getByRole("heading", { name: "Provenance" }),
-  ).toBeFocused();
-  await dialog.getByRole("button", { name: "Sources 2" }).click();
-  await expect(
-    dialog.getByRole("heading", { name: "Evidence", exact: true }),
-  ).toBeFocused();
+  await expect(dialog.getByRole("navigation")).toHaveCount(0);
+  for (const name of ["Decision checks", "Provenance", "Evidence"]) {
+    const section = dialog.getByRole("heading", { name, exact: true });
+    await section.scrollIntoViewIfNeeded();
+    await expect(section).toBeInViewport();
+    await expect(
+      dialog.getByRole("button", { name: "Close inspection" }),
+    ).toBeInViewport();
+  }
   const link = dialog.locator("a.mn-ref").first();
   await expect(link).toHaveAttribute("href", /traces\/.*1001\?span=.*201$/);
   await link.click();
@@ -1978,7 +2165,7 @@ if (gallery) {
     await page.keyboard.press("Escape");
     if (gallery <= 50000) {
       const toggle = page.getByRole("switch", {
-        name: "Show session connections",
+        name: "Show session paths",
       });
       await toggle.click();
       await expect(canvas).toHaveAttribute("data-segments", /[1-9]\d*/);
@@ -2110,16 +2297,23 @@ test("Review a bounded sample of passed traces and external conflicts without di
   await ready(page);
   await page.getByRole("button", { name: "Table", exact: true }).click();
   const review = page.getByRole("combobox", { name: "Review sample" });
-  await review.selectOption("passed");
+  await expect(page.locator(".mn-audit")).not.toContainText("no charge");
+  await review.press("Enter");
+  await expect(
+    page.getByRole("option", { name: "All executions" }),
+  ).toBeFocused();
+  await capture(page, "review-menu");
+  await page.getByRole("option", { name: "Passed checks" }).click();
+  await expect(review).toBeFocused();
   const grid = page.getByRole("grid");
   await expect(grid).toHaveAttribute("aria-rowcount", "26");
-  const summary = page.locator(".mn-audit span");
+  const summary = page.locator(".mn-audit [aria-live]");
   await expect(summary).toContainText("25 of");
   const sample = await summary.getAttribute("title");
   await page.getByRole("button", { name: "Resample" }).click();
   await expect(summary).toHaveAttribute("title", /seed /);
   await expect(summary).not.toHaveAttribute("title", sample!);
-  await review.selectOption("outcome");
+  await chooseOption(page, "Review sample", "Conflicting outcomes");
   await expect(page.locator(".mn-audit")).toContainText("miner.outcome");
   await expect(grid).toHaveAttribute("aria-rowcount", "26");
   await grid.press("ArrowDown");
@@ -2128,9 +2322,9 @@ test("Review a bounded sample of passed traces and external conflicts without di
   await grid.press("Enter");
   await expect(page.getByRole("dialog")).toHaveAccessibleName(/Trace #/);
   await page.keyboard.press("Escape");
-  await review.selectOption("diagnostics");
+  await chooseOption(page, "Review sample", "Local signals");
   await expect(page.getByText(/No matches in this view/)).toBeVisible();
-  await review.selectOption("");
+  await chooseOption(page, "Review sample", "All executions");
   await expect(grid).toHaveAttribute("aria-rowcount", "12841");
   expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
 });
@@ -2427,7 +2621,7 @@ if (process.env.MINER_TEST_PROJECTION) {
     await capture(page, "million");
     await checkAccessibility(page);
     const links = page.getByRole("switch", {
-      name: "Show session connections",
+      name: "Show session paths",
     });
     await links.click();
     await expect(page.locator(".mn-links-status")).toContainText("Zoom in");
