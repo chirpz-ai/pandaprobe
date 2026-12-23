@@ -52,7 +52,7 @@ it("scopes queries and management writes to their originating project", async ()
   client.defaults.adapter = adapter;
   await api.command({ action: "pause", expected_version: 4 });
   const [req] = adapter.mock.calls[0];
-  expect(req.url).toBe("/v1/miner/pause");
+  expect(req.url).toBe("/miner/pause");
   expect(req.headers.get("X-Organization-ID")).toBe("a");
   expect(req.headers.get("X-Project-ID")).toBe("x");
   expect(req.headers.get("Authorization")).toBe("Bearer jwt");
