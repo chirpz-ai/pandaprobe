@@ -397,7 +397,7 @@ function InvoicesTable({ invoices }: { invoices: UsageHistoryItem[] }) {
                     Session Evals
                   </th>
                   <th className="px-3 py-2 font-normal text-right">Miner</th>
-                  <th className="px-3 py-2 font-normal text-right">Billed</th>
+                  <th className="px-3 py-2 font-normal text-right">Status</th>
                   <th className="px-3 py-2 font-normal text-right">Invoice</th>
                 </tr>
               </thead>
@@ -431,8 +431,15 @@ function InvoicesTable({ invoices }: { invoices: UsageHistoryItem[] }) {
                       )}
                     </td>
                     <td className="px-3 py-2 text-right">
-                      {inv.billed ? (
+                      {inv.billed && inv.stripe_invoice_id ? (
                         <Badge variant="success">Billed</Badge>
+                      ) : inv.billed ? (
+                        <Badge
+                          variant="default"
+                          title="This usage period is closed. No paid Stripe invoice is linked."
+                        >
+                          Closed
+                        </Badge>
                       ) : (
                         <Badge variant="default">Pending</Badge>
                       )}
