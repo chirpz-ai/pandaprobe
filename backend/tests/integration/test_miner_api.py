@@ -29,8 +29,8 @@ CONSENT = {
 }
 
 
-@pytest.fixture
-async def api(client, db_session, monkeypatch, worker):
+@pytest.fixture(name="api")
+async def synthetic_api(client, db_session, monkeypatch, worker):
     monkeypatch.setattr(dependencies, "get_auth_adapter", DevelopmentAdapter)
     claims = DevelopmentAdapter().verify_token("test")
     user, _, _ = await UserRepository(db_session).upsert_user(claims.sub, claims.email)
