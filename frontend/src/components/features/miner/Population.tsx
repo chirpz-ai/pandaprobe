@@ -82,6 +82,7 @@ export type MapProps = {
   issues: Issue[];
   hover?: string;
   selected?: number;
+  sourceNode?: number;
   camera: Camera;
   change: (camera: Camera) => void;
   fly: (camera: Camera) => void;
@@ -91,6 +92,7 @@ export type MapProps = {
   onNode: (id: number) => void;
   outline?: Point[];
   onSelect?: (polygon: Point[]) => void;
+  onClearSelection?: () => void;
   onDrawingChange?: (active: boolean) => void;
   onTable: () => void;
   refresh: () => void;
@@ -188,6 +190,7 @@ export default function Population({
   issues,
   hover,
   selected,
+  sourceNode,
   camera,
   change,
   fly,
@@ -197,6 +200,7 @@ export default function Population({
   onNode,
   outline,
   onSelect,
+  onClearSelection,
   onDrawingChange,
   onTable,
   refresh,
@@ -217,6 +221,12 @@ export default function Population({
     return () => onDrawingChange(false);
   }, [drawing, onDrawingChange]);
   const [polygon, setPolygon] = useState<Point[]>([]);
+  // Isolating an area removes the button that had focus. Keep map shortcuts
+  // available without stealing focus from a filter or an open dialog.
+  useEffect(() => {
+    if (view.selection && document.activeElement === document.body)
+      host.current?.focus({ preventScroll: true });
+  }, [view.selection]);
   const [showLabels, setShowLabels] = useState(true);
   const drag = useRef<Drag | null>(null);
   const pointers = useRef(new Map<number, Point>());
@@ -234,6 +244,10 @@ export default function Population({
   });
   const bins = tiles.some((t) => t.header.aggregate);
   const index = useMemo(() => indexPoints(tiles), [tiles]);
+  // Only a loaded, individual execution can be marked. Bin values are counts.
+  const sourcePoint =
+    sourceNode === undefined ? undefined : index.get(sourceNode);
+  const marker = sourcePoint && pixel(sourcePoint);
   const isolated = useMemo(
     () =>
       view.issue &&
@@ -666,7 +680,19 @@ export default function Population({
   function zoom(delta: number) {
     fly(zoomAt(camera, [camera.x, camera.y], delta));
   }
+  function cancelDrawing() {
+    drag.current = null;
+    pointers.current.clear();
+    setPolygon([]);
+    setDrawing(false);
+  }
   function keysPressed(e: KeyboardEvent) {
+    if (e.key === "Escape" && (drawing || outline)) {
+      e.preventDefault();
+      if (drawing) cancelDrawing();
+      else onClearSelection?.();
+      return;
+    }
     if (e.currentTarget !== e.target) return;
     switch (e.key) {
       case "+":
@@ -678,8 +704,7 @@ export default function Population({
         break;
       case "Escape":
       case "0":
-        setPolygon([]);
-        setDrawing(false);
+        cancelDrawing();
         fly(isolated?.camera ?? HOME);
         break;
       case "ArrowLeft":
@@ -734,7 +759,8 @@ export default function Population({
     >
       <span id={help} className="sr-only">
         Use arrow keys to pan, plus and minus to zoom, or 0 to fit. The table
-        lists individual executions.
+        lists individual executions. Escape cancels drawing or clears the
+        selection.
       </span>
       <MapLabels
         size={size}
@@ -757,6 +783,14 @@ export default function Population({
         data-segments={lines.length}
         data-visible-segments={highlight.length || background.length}
       />
+      {marker && !failure && !drawing && (
+        <span
+          key={sourceNode}
+          className="mn-source-marker"
+          aria-hidden="true"
+          style={{ left: marker[0], top: marker[1] }}
+        />
+      )}
       {!failure && (
         <div className="mn-map-tools">
           <button
@@ -785,7 +819,7 @@ export default function Population({
               title="Draw a selection"
               aria-label="Lasso selection"
               aria-pressed={drawing}
-              onClick={() => setDrawing((v) => !v)}
+              onClick={() => (drawing ? cancelDrawing() : setDrawing(true))}
             >
               <Lasso size={15} />
             </button>
@@ -820,9 +854,9 @@ export default function Population({
       {!failure && links && (
         <div className="mn-links-status">
           {bins
-            ? "Zoom in for individual connections"
+            ? "Zoom in for session paths"
             : connections.isError
-              ? "Connections unavailable"
+              ? "Session paths unavailable"
               : connections.isFetching
                 ? "Loading paths…"
                 : path.isError && focus
@@ -890,10 +924,7 @@ export default function Population({
         <>
           <div className="mn-lasso-hint">
             Draw around nodes to select{" "}
-            <button
-              onClick={() => setDrawing(false)}
-              aria-label="Cancel selection"
-            >
+            <button onClick={cancelDrawing} aria-label="Cancel selection">
               <X size={13} />
             </button>
           </div>
