@@ -2,8 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import BillingPage from "@/app/org/[orgId]/settings/billing/page";
 import { SubscriptionPlan } from "@/lib/api/enums";
-import { getBilling, getSubscription } from "@/lib/api/subscriptions";
-import type { BillingResponse } from "@/lib/api/types";
+import {
+  getBilling,
+  getInvoices,
+  getSubscription,
+} from "@/lib/api/subscriptions";
+import type { BillingResponse, UsageHistoryItem } from "@/lib/api/types";
 
 jest.mock("@/components/providers/OrganizationProvider", () => ({
   useOrganization: () => ({ currentOrg: { id: "org-test" } }),
@@ -13,12 +17,16 @@ jest.mock("@/components/providers/ToastProvider", () => ({
 }));
 jest.mock("@/lib/api/subscriptions", () => ({
   getBilling: jest.fn(),
-  getInvoices: async () => [],
+  getInvoices: jest.fn(),
   getSubscription: jest.fn(),
 }));
 
-function renderBilling(billing: BillingResponse) {
+function renderBilling(
+  billing: BillingResponse,
+  invoices: UsageHistoryItem[] = [],
+) {
   jest.mocked(getBilling).mockResolvedValue(billing);
+  jest.mocked(getInvoices).mockResolvedValue(invoices);
   jest.mocked(getSubscription).mockResolvedValue({
     id: "sub-test",
     org_id: "org-test",
@@ -55,6 +63,66 @@ const startupBilling: BillingResponse = {
   pending_overage_cost: "4",
   estimated_total_cents: 30_300,
 };
+
+it("shows the paid renewal and its Miner subtotal on the ending period only", async () => {
+  renderBilling(startupBilling, [
+    {
+      period_start: startupBilling.period_start,
+      period_end: startupBilling.period_end,
+      total_events: 100_000,
+      trace_count: 100_000,
+      trace_eval_count: 0,
+      session_eval_count: 0,
+      miner_events: 0,
+      billed: false,
+      stripe_invoice_id: null,
+    },
+    {
+      period_start: "2026-08-01",
+      period_end: startupBilling.period_start,
+      total_events: 101_000,
+      trace_count: 99_000,
+      trace_eval_count: 1_000,
+      session_eval_count: 998,
+      decision_trace_eval_count: 1,
+      decision_session_eval_count: 1,
+      miner_events: 2,
+      billed: true,
+      stripe_invoice_id: "in_august",
+    },
+  ]);
+  const history = within(
+    await screen.findByRole("table", { name: "Billing history" }),
+  );
+  const closed = within(history.getByRole("row", { name: /in_august/ }));
+  expect(closed.getByText("Billed")).toBeInTheDocument();
+  expect(closed.getByText("101,000")).toBeInTheDocument();
+  expect(closed.getByText("2")).toBeInTheDocument();
+  const current = within(history.getByRole("row", { name: /Pending/ }));
+  expect(current.getByText("—")).toBeInTheDocument();
+  expect(current.getAllByText("100,000")).toHaveLength(2);
+});
+
+it("distinguishes a closed cycle without an invoice from payment or an open period", async () => {
+  renderBilling(startupBilling, [
+    {
+      period_start: "2026-08-19",
+      period_end: startupBilling.period_start,
+      total_events: 500,
+      trace_count: 500,
+      trace_eval_count: 0,
+      session_eval_count: 0,
+      billed: true,
+      stripe_invoice_id: null,
+    },
+  ]);
+  const history = within(
+    await screen.findByRole("table", { name: "Billing history" }),
+  );
+  expect(history.getByText("Closed")).toBeInTheDocument();
+  expect(history.queryByText("Billed")).not.toBeInTheDocument();
+  expect(history.queryByText("Pending")).not.toBeInTheDocument();
+});
 
 it("shows a pending charge even when live usage is back at the allowance", async () => {
   renderBilling(startupBilling);
