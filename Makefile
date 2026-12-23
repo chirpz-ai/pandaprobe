@@ -4,7 +4,7 @@
        frontend-install frontend-dev frontend-build frontend-lint frontend-typecheck \
        frontend-format frontend-format-check frontend-test-unit frontend-test-e2e \
        frontend-e2e-install frontend-test \
-       up down logs logs-app logs-worker logs-beat logs-frontend ps restart \
+       up run down logs logs-app logs-worker logs-miner logs-beat logs-frontend ps restart \
        test-unit test-integration test-all test-db-up test-db-down help
 
 # =============================================================================
@@ -115,6 +115,8 @@ migrate:  ## Run Alembic migrations (head)
 up:  ## Start all dev services
 	docker compose -f docker-compose.dev.yml up --build -d
 
+run: up  ## Alias for make up
+
 down:  ## Stop all dev services
 	docker compose -f docker-compose.dev.yml down
 
@@ -126,6 +128,9 @@ logs-app:  ## Tail app logs only
 
 logs-worker:  ## Tail worker logs only
 	docker compose -f docker-compose.dev.yml logs -f worker
+
+logs-miner:  ## Tail Miner worker logs only
+	docker compose -f docker-compose.dev.yml logs -f miner
 
 logs-beat:  ## Tail beat scheduler logs only
 	docker compose -f docker-compose.dev.yml logs -f beat
