@@ -16,6 +16,17 @@ import { queryKeys } from "@/lib/query/keys";
 import { decodeTile } from "./geometry";
 import { since, type Range } from "./windows";
 
+export function tileQuery(api: MinerApi, view: View, tile: string) {
+  return {
+    queryKey: queryKeys.miner.view(api.scope, "map", { ...view, tile }),
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      decodeTile(await api.tile(view, tile, signal), view.snapshot, tile),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 25000,
+  };
+}
+
 type Resource = {
   snapshot?: string;
   lane?: InboxLane;
