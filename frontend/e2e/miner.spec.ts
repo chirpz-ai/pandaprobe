@@ -33,6 +33,10 @@ async function capture(page: Page, file: string) {
     animations: "disabled",
   });
 }
+async function chooseOption(page: Page, name: string, option: string | RegExp) {
+  await page.getByRole("combobox", { name, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
 async function visit(page: Page, options?: Parameters<typeof mockMiner>[1]) {
   const calls = await mockMiner(page, options);
   page.on("pageerror", (error) => console.warn("Page error", error));
@@ -68,12 +72,337 @@ test("Overview loads the project and shows individual records", async ({
   });
   await expect(canvas).toHaveAttribute("data-records", "12840");
   await expect(canvas).toHaveAttribute("data-density", "false");
+  const map = page.locator(".mn-map");
+  const base = await page
+    .locator(".miner")
+    .evaluate((element) => getComputedStyle(element).backgroundColor);
+  await expect(map).toHaveCSS("background-image", "none");
+  await expect(map).toHaveCSS("background-color", base);
   await expect(page.locator(".mn-map-label").first()).toBeVisible();
   await page.waitForTimeout(500);
   await capture(page, "map");
   await expect(
     page.getByRole("button", { name: /Use (light|dark) mode/ }),
   ).toHaveCount(0);
+});
+
+test("Explorer counts stay aligned and expose exact totals above 10,000", async ({
+  page,
+}) => {
+  const overview = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/miner/overview",
+  );
+  await visit(page);
+  const initial = await (await overview).json();
+  await ready(page);
+  const figures = page.locator(".mn-ribbon .mn-figure");
+  const positions = () =>
+    figures.evaluateAll((items) =>
+      items.map((item) => {
+        const { x, width, height } = item.getBoundingClientRect();
+        return { x, width, height };
+      }),
+    );
+  const baseline = await positions();
+  const eligible = figures.first();
+  await expect(eligible).toContainText("12.8K");
+  await eligible.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("12,840 eligible");
+  // Stress the summary without generating a billion synthetic map points.
+  await page.route(
+    (url) => url.pathname === "/miner/overview",
+    (route) =>
+      route.fulfill({
+        json: {
+          ...initial,
+          eligible: 1_234_567_890,
+          assessed: 1_234_547_890,
+          coverage: 1_234_547_890 / 1_234_567_890,
+          counts: {
+            ...initial.counts,
+            flagged: 987_654_321,
+            uncertain: 999_900,
+            waiting: 10_000,
+            unavailable: 9_999,
+            stale: 1,
+          },
+          queued: 10_000,
+        },
+      }),
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(eligible).toContainText("1.2B");
+  await expect(figures.locator("strong")).toHaveText([
+    /^1\.2B/,
+    /^1\.2B/,
+    /^987\.7M/,
+    /^999\.9K/,
+    /^10K/,
+    /^9,999/,
+    /^1/,
+  ]);
+  expect(await positions()).toEqual(baseline);
+  const flagged = page.getByRole("button", { name: "Flagged 987,654,321" });
+  await flagged.focus();
+  await expect(page.getByRole("tooltip")).toHaveText("987,654,321 flagged");
+  await capture(page, "large-counts");
+});
+
+test("Reset stays in the toolbar without shifting the map or scan status", async ({
+  page,
+}) => {
+  await visit(page);
+  const canvas = await ready(page);
+  const toolbar = page.locator(".mn-toolbar");
+  const reset = toolbar.getByRole("button", { name: "Reset", exact: true });
+  const range = toolbar.getByRole("button", { name: /Time range/ });
+  const target = toolbar.getByRole("group", { name: "Target" });
+  const connections = toolbar.getByRole("switch");
+  const filters = toolbar.getByRole("button", { name: /^Filters/ });
+  const status = page.locator(".mn-recency > span");
+  const initial = await canvas.boundingBox();
+  await page.locator(".mn-issue-row").first().click();
+  await expect(page.locator(".mn-visual-head .mn-breadcrumbs")).toBeVisible();
+  await expect(reset).toHaveCSS("color", "rgb(239, 180, 38)");
+  await expect(reset).toHaveCSS("border-top-width", "1px");
+  await reset.hover();
+  await expect(reset).toHaveCSS("text-decoration-line", "none");
+  expect((await canvas.boundingBox())!.y).toBe(initial!.y);
+  await reset.click();
+  for (const width of [1512, 1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 746 });
+    await expect(reset).toBeHidden();
+    await expect(page.locator(".mn-figure").first()).toBeVisible();
+    const before = await canvas.boundingBox();
+    await range.click();
+    await page.getByRole("button", { name: "Last 30 days" }).click();
+    await ready(page);
+    await expect(reset).toBeVisible();
+    const action = (await reset.boundingBox())!;
+    const toggle = (await connections.boundingBox())!;
+    const tabs = (await target.boundingBox())!;
+    expect(toggle.x - (tabs.x + tabs.width)).toBeGreaterThanOrEqual(0);
+    expect(toggle.x - (tabs.x + tabs.width)).toBeLessThanOrEqual(12);
+    expect(toggle.y).toBe(tabs.y);
+    const menu = (await filters.boundingBox())!;
+    expect(action.x).toBeGreaterThanOrEqual(menu.x + menu.width);
+    expect(action.y).toBe(menu.y);
+    expect((await canvas.boundingBox())!.y).toBe(before!.y);
+    const scan = (await status.first().boundingBox())!;
+    const lag = (await status.last().boundingBox())!;
+    expect(lag.x).toBe(scan.x);
+    expect(lag.y).toBeGreaterThan(scan.y);
+    await capture(page, "reset-view-" + width);
+    await reset.click();
+    await expect(range).toHaveAccessibleName(/Last 7 days/);
+    await ready(page);
+    await expect(reset).toBeHidden();
+    expect((await canvas.boundingBox())!.y).toBe(before!.y);
+  }
+});
+
+test("Explorer menus filter together, restore keyboard focus and reset", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await visit(page);
+  const canvas = await ready(page);
+  const header = await page.locator(".mn-titlebar").boundingBox();
+  const map = await canvas.boundingBox();
+  expect(map!.y - header!.y).toBeLessThan(180);
+  const environment = page.getByRole("combobox", { name: "Environment" });
+  const release = page.getByRole("combobox", { name: "Release", exact: true });
+  await expect(environment).toHaveText("All environments");
+  await expect(release).toHaveText("All releases");
+  await expect(environment.locator("svg").first()).toHaveClass(/lucide-layers/);
+  await expect(release.locator("svg").first()).toHaveClass(/lucide-git-branch/);
+  await environment.press("Enter");
+  await expect(
+    page.getByRole("option", { name: "All environments" }),
+  ).toBeFocused();
+  await capture(page, "environment-menu");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(environment).toHaveText("staging");
+  await expect(environment).toBeFocused();
+  const staging = population(12840).filter((row) => row.env === "staging");
+  await ready(page, staging.length);
+  expect((await canvas.boundingBox())!.y).toBe(map!.y);
+  await release.press("Enter");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(release).toBeFocused();
+  await chooseOption(page, "Release", "v2.7.1");
+  await ready(page, staging.filter((row) => row.release === "v2.7.1").length);
+  await page.getByRole("button", { name: "Filters" }).click();
+  await chooseOption(page, "Result", "Flagged");
+  await ready(
+    page,
+    staging.filter(
+      (row) => row.release === "v2.7.1" && row.quality === "flagged",
+    ).length,
+  );
+  expect((await canvas.boundingBox())!.y).toBe(map!.y);
+  const reset = page
+    .locator(".mn-filter-actions")
+    .getByRole("button", { name: "Reset", exact: true });
+  await expect(reset).toHaveCSS("color", "rgb(239, 180, 38)");
+  await reset.scrollIntoViewIfNeeded();
+  await capture(page, "result-menu");
+  await reset.click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await ready(page);
+  await expect(environment).toHaveText("All environments");
+  await expect(release).toHaveText("All releases");
+});
+
+test("A slow filter keeps one frame until the map, counts and inbox are ready", async ({
+  page,
+}) => {
+  const calls = await visit(page);
+  const canvas = await ready(page);
+  const original = await canvas.elementHandle();
+  const workspace = page.locator(".mn-workspace");
+  const inbox = page.locator(".mn-issue-row");
+  await expect(inbox.first()).toBeVisible();
+  const before = await canvas.boundingBox();
+  const issues = await inbox.allTextContents();
+  const summary = page.locator(".mn-figure").first();
+  const start = calls.length;
+  let releaseOverview!: () => void;
+  let releaseTile!: () => void;
+  const overview = new Promise<void>((resolve) => (releaseOverview = resolve));
+  const tile = new Promise<void>((resolve) => (releaseTile = resolve));
+  await page.route("**/miner/overview?*", async (route) => {
+    await overview;
+    await route.fallback();
+  });
+  await page.route("**/miner/map/0/0/0?*", async (route) => {
+    await tile;
+    await route.fallback();
+  });
+  const received = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/miner/issues",
+  );
+  const checkPending = async () => {
+    await expect(workspace).toHaveAttribute("aria-busy", "true");
+    await expect(workspace).toHaveAttribute("inert", "");
+    await expect(page.locator(".mn-spin")).toHaveCount(0);
+    await expect(summary).toContainText("12.8K");
+    expect(await inbox.allTextContents()).toEqual(issues);
+    expect(await canvas.boundingBox()).toEqual(before);
+    await expect(canvas).toHaveAttribute("data-records", "12840");
+  };
+  await chooseOption(page, "Environment", "staging");
+  await checkPending();
+  releaseOverview();
+  await received;
+  await checkPending();
+  await capture(page, "filter-pending");
+  releaseTile();
+  const count = population(12840).filter((row) => row.env === "staging").length;
+  await ready(page, count);
+  await expect(workspace).toHaveAttribute("aria-busy", "false");
+  await expect(workspace).not.toHaveAttribute("inert", "");
+  await expect(summary).toContainText(count.toLocaleString("en-US"));
+  expect(await inbox.allTextContents()).not.toEqual(issues);
+  expect(await original!.evaluate((element) => element.isConnected)).toBe(true);
+  expect(
+    calls.slice(start).filter((call) => call.includes("/map/")),
+  ).toHaveLength(1);
+});
+
+test("Filtering a table waits for the new rows without loading a map", async ({
+  page,
+}) => {
+  const calls = await visit(page);
+  await ready(page);
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  const grid = page.locator(".mn-workspace [role=grid]");
+  await expect(grid).toHaveAttribute("aria-rowcount", "12841");
+  const start = calls.length;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  const requested = page.waitForRequest(
+    (req) => new URL(req.url()).pathname === "/miner/nodes",
+  );
+  await page.route("**/miner/nodes?*", async (route) => {
+    await pending;
+    await route.fallback();
+  });
+  await chooseOption(page, "Environment", "staging");
+  await requested;
+  await expect(grid).toHaveAttribute("aria-rowcount", "12841");
+  await expect(page.locator(".mn-workspace")).toHaveAttribute("inert", "");
+  await expect(page.locator(".mn-spin")).toHaveCount(0);
+  release();
+  const count = population(12840).filter((row) => row.env === "staging").length;
+  await expect(grid).toHaveAttribute("aria-rowcount", String(count + 1));
+  expect(
+    calls.slice(start).filter((call) => call.includes("/map/")),
+  ).toHaveLength(0);
+});
+
+test("A superseded filter cannot replace the latest results", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await visit(page);
+  const canvas = await ready(page);
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  await page.route(
+    (url) =>
+      url.pathname === "/miner/overview" &&
+      url.searchParams.get("environment") === "staging",
+    async (route) => {
+      await pending;
+      await route.fallback();
+    },
+  );
+  await chooseOption(page, "Environment", "staging");
+  const workspace = page.locator(".mn-workspace");
+  await expect(workspace).toHaveAttribute("aria-busy", "true");
+  expect(
+    await workspace.evaluate(
+      (el) => getComputedStyle(el, "::after").animationName,
+    ),
+  ).toBe("none");
+  await page.getByRole("button", { name: "Sessions", exact: true }).click();
+  await ready(page, 3210);
+  release();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  await expect(workspace).toHaveAttribute("aria-busy", "false");
+  await expect(canvas).toHaveAttribute("data-records", "3210");
+  await expect(page.locator(".mn-visual-head")).toContainText("Session map");
+});
+
+test("A failed filter clears the previous frame and can be retried", async ({
+  page,
+}) => {
+  await visit(page);
+  await ready(page);
+  await page.route(
+    (url) =>
+      url.pathname === "/miner/overview" && url.searchParams.has("environment"),
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { detail: "Overview unavailable" },
+        headers: { "Access-Control-Allow-Origin": "*" },
+      }),
+    { times: 1 },
+  );
+  await chooseOption(page, "Environment", "staging");
+  const error = page.locator(".mn-warning");
+  await expect(error).toBeVisible();
+  await expect(page.locator(".mn-workspace, .mn-ribbon")).toHaveCount(0);
+  await error.getByRole("button", { name: "Refresh" }).click();
+  await ready(
+    page,
+    population(12840).filter((row) => row.env === "staging").length,
+  );
+  await expect(error).toHaveCount(0);
 });
 
 test("Miner waits for eligible activity before showing a map", async ({
@@ -227,6 +556,9 @@ test("Custom map preserves choice labels, high session bits, filters and accessi
 }) => {
   await visit(page, { custom: true, total: 50000 });
   await ready(page, 50000);
+  await expect(page.locator(".mn-titlebar")).not.toContainText(
+    /Default|Custom/,
+  );
   await expect(
     page.locator(".mn-issue-row").filter({ hasText: "Plan Adherence" }).first(),
   ).toBeVisible();
@@ -248,7 +580,7 @@ test("Custom map preserves choice labels, high session bits, filters and accessi
   await expect(dialog.locator(".mn-probability").nth(1)).toContainText("82.0%");
   await capture(page, "custom-question");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Reset view" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await ready(page, 50000);
   await page.getByRole("button", { name: "Sessions", exact: true }).click();
   await ready(page, 12500);
@@ -321,7 +653,9 @@ test("Recommended settings need only approval and activate for new traffic", asy
     estimate_id: "c".repeat(64),
   });
   await expect(page.locator(".mn-state")).toHaveText("Running");
-  await expect(page.locator(".mn-mode")).toHaveText("Default");
+  await expect(page.locator(".mn-titlebar")).not.toContainText(
+    /Default|Custom/,
+  );
   expect(calls).not.toContain("POST /miner/backfills");
 });
 
@@ -990,7 +1324,7 @@ test("Keyboard exploration, filtering and exact lasso totals", async ({
   expect(count).toBeGreaterThan(50);
   await page.getByRole("button", { name: "Isolate selection" }).click();
   await ready(page, count);
-  await page.getByRole("button", { name: "Reset view" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await ready(page);
   await page.getByRole("button", { name: "Filters" }).click();
   await page.getByRole("checkbox", { name: "Task Completion" }).check();
@@ -1010,7 +1344,7 @@ test("Keyboard exploration, filtering and exact lasso totals", async ({
     "Trace #" + matches[1].id,
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Reset view" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
   await expect(grid).toHaveAttribute("aria-rowcount", "12841");
   await grid.press("End");
   await expect(page.locator(".mn-table-footer")).toContainText("200");
@@ -1093,6 +1427,7 @@ test("Accessibility with no flags and narrow layouts", async ({ page }) => {
     [1194, 834],
     [820, 980],
     [390, 844],
+    [320, 670],
   ]) {
     await page.setViewportSize({ width, height });
     const el = page.getByRole("main");
@@ -1399,8 +1734,7 @@ test("Timeline exposes model boundaries and filters to one scoring policy", asyn
   await expect(page.locator(".mn-time-tip")).toContainText("Policy 2");
   await capture(page, "timeline");
   await page.getByRole("button", { name: "Filters" }).click();
-  const version = page.getByRole("combobox", { name: "Scoring version" });
-  await version.selectOption("0");
+  await chooseOption(page, "Scoring version", /^Policy 2 /);
   const model = page
     .locator(".mn-filters")
     .getByText("gemini/gemini-decision-2 · visible-4");
@@ -1524,10 +1858,9 @@ test("Inbox filters preserve the trace population and distinguish silence from a
 }) => {
   await visit(page, { total: 3200 });
   await ready(page, 3200);
-  const lane = page.getByRole("combobox", { name: "Issue inbox filter" });
-  await lane.selectOption("severe");
+  await chooseOption(page, "Issue inbox filter", "High severity");
   await expect(page.locator(".mn-issue-row")).toHaveCount(1);
-  await lane.selectOption("singletons");
+  await chooseOption(page, "Issue inbox filter", "Rare severe");
   await expect(page.getByText("No matching issues")).toBeVisible();
   await expect(page.getByText("No flags in this view")).toHaveCount(0);
   await page.getByRole("button", { name: "Show all issues" }).click();
@@ -1680,10 +2013,9 @@ if (gallery) {
       await expect(canvas).toHaveAttribute("data-segments", "0");
     }
     const rows = page.locator(".mn-issue-row");
-    const filter = page.getByRole("combobox", { name: "Issue inbox filter" });
-    await filter.selectOption("singletons");
+    await chooseOption(page, "Issue inbox filter", "Rare severe");
     await expect(rows.filter({ hasText: "Access denied" })).toHaveCount(1);
-    await filter.selectOption("active");
+    await chooseOption(page, "Issue inbox filter", "By impact");
     await rows.filter({ hasText: "Inventory rejected" }).first().click();
     const detail = page.locator(".mn-issue-detail");
     await expect(detail.getByText("Release recurrence")).toBeVisible();
@@ -1842,7 +2174,13 @@ test("Compare equal UTC periods, keep exact workflow filters and drill into an e
   await range.click();
   await page.getByRole("button", { name: "Last 24 hours" }).click();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
-  await page.getByRole("combobox", { name: "Compare by" }).selectOption("time");
+  await expect(
+    page.getByRole("combobox", { name: "Release", exact: true }),
+  ).toHaveCount(0);
+  await chooseOption(page, "Compare by", "Previous period");
+  await expect(
+    page.getByRole("combobox", { name: "Release", exact: true }),
+  ).toBeVisible();
   const earlier = page.locator(".mn-comparison").first();
   await expect(earlier.getByText("Previous period").first()).toBeVisible();
   await expect(page.locator(".mn-map canvas[data-ready=true]")).toHaveCount(2);
