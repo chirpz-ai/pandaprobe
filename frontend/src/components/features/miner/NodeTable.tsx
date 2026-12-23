@@ -56,6 +56,18 @@ function newSeed() {
   return crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff;
 }
 
+export function useNodes(api: MinerApi, view: View, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.miner.view(api.scope, "nodes", view),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => api.nodes(view, pageParam, signal),
+    getNextPageParam: (page) => page.cursor ?? undefined,
+    enabled,
+    staleTime: 12000,
+    retry: false,
+  });
+}
+
 export function NodeTable(props: TableProps) {
   const [selection, setSelection] = useState<{
     lane: AuditLane;
@@ -151,15 +163,7 @@ function ExecutionGrid({
   refresh,
   sample,
 }: TableProps & { sample?: AuditSample }) {
-  const result = useInfiniteQuery({
-    queryKey: queryKeys.miner.view(api.scope, "nodes", view),
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => api.nodes(view, pageParam, signal),
-    getNextPageParam: (page) => page.cursor ?? undefined,
-    enabled: !sample,
-    staleTime: 12000,
-    retry: false,
-  });
+  const result = useNodes(api, view, !sample);
   const rows =
     sample?.items ?? result.data?.pages.flatMap((page) => page.items) ?? [];
   const [top, setTop] = useState(0);
