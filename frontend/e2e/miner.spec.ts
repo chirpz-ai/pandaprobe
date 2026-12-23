@@ -6,7 +6,8 @@ import {
   hit,
   HOME,
 } from "../src/components/features/miner/geometry";
-import { mockMiner, population, url } from "./miner-fixture";
+import { isMinerApiPath, mockMiner, population, url } from "./miner-fixture";
+import { metricBits } from "../src/lib/constants/minerMetrics";
 
 test.use({
   actionTimeout: 12000,
@@ -43,6 +44,15 @@ async function visit(page: Page, options?: Parameters<typeof mockMiner>[1]) {
   await page.goto(url, { waitUntil: "domcontentloaded" });
   return calls;
 }
+function trackMinerErrors(page: Page) {
+  const failed: string[] = [];
+  page.on("response", (res) => {
+    if (res.status() < 400) return;
+    const { pathname } = new URL(res.url());
+    if (isMinerApiPath(pathname)) failed.push(res.status() + " " + pathname);
+  });
+  return failed;
+}
 test.afterEach(async ({ page }, info) => {
   if (info.status !== "passed")
     await capture(page, "failure-" + info.title.split(" ")[0]);
@@ -61,9 +71,20 @@ test("Overview loads the project and shows individual records", async ({
   await expect(page.locator(".mn-map-label").first()).toBeVisible();
   await page.waitForTimeout(500);
   await capture(page, "map");
-  await page.getByRole("button", { name: "Use light mode" }).click();
-  await page.waitForTimeout(300);
-  await capture(page, "light");
+  await expect(
+    page.getByRole("button", { name: /Use (light|dark) mode/ }),
+  ).toHaveCount(0);
+});
+
+test("Miner waits for eligible activity before showing a map", async ({
+  page,
+}) => {
+  await visit(page, { total: 0 });
+  await expect(
+    page.getByRole("heading", { name: "Waiting for eligible activity" }),
+  ).toBeVisible();
+  await expect(page.locator(".mn-map canvas")).toHaveCount(0);
+  await capture(page, "empty-explorer");
 });
 
 test("Browsers without WebGL can pan, identify a node and inspect its evidence", async ({
@@ -100,28 +121,492 @@ test("Browsers without WebGL can pan, identify a node and inspect its evidence",
   await expect(page.getByRole("dialog")).toHaveAccessibleName("Trace #2");
 });
 
+test("Default shows the six core checks and Custom saves all seventeen", async ({
+  page,
+}) => {
+  await visit(page, { active: false });
+  await page.getByText("Default checks", { exact: true }).click();
+  await expect(page.locator(".mn-check-info")).toHaveCount(6);
+  await capture(page, "checks");
+  await expect(
+    page.locator(".mn-check-info").filter({ hasText: "Plan Quality" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: /Custom/ }).click();
+  await expect(page.locator(".mn-option > summary").first()).toHaveText(
+    "Traffic and timing",
+  );
+  const picker = page.locator(".mn-check-list");
+  const scope = page.getByRole("group", { name: "Check scope" });
+  await expect(picker.getByRole("checkbox")).toHaveCount(14);
+  await expect(picker.locator("input:checked")).toHaveCount(5);
+  await expect(scope).toContainText("5/14");
+  await expect(scope).toContainText("1/3");
+  await expect(page.getByLabel("Confidence threshold")).toBeDisabled();
+  await picker.getByRole("button", { name: "Select all" }).click();
+  await page.getByLabel("Plan Adherence threshold").fill("0.67");
+  await expect(scope).toContainText("14/14");
+  await expect(picker.getByText(/Redacted replies are skipped/)).toBeVisible();
+  await expect(picker.getByText("miner.plan")).toBeVisible();
+  await page.getByText("Evidence and privacy").click();
+  await page.getByLabel("Retrieved passages").uncheck();
+  await expect(
+    picker.getByLabel("Contextual Relevancy", { exact: true }),
+  ).toBeDisabled();
+  await expect(scope).toContainText("12/14");
+  await page.getByLabel("Retrieved passages").check();
+  await expect(scope).toContainText("14/14");
+  await scope.scrollIntoViewIfNeeded();
+  await expect(
+    page.getByRole("checkbox", { name: /I approve sharing/ }),
+  ).toBeEnabled();
+  await capture(page, "custom-traces");
+  await checkAccessibility(page);
+  await scope.getByRole("button", { name: /Sessions/ }).click();
+  await expect(picker.getByRole("checkbox")).toHaveCount(3);
+  await expect(picker.locator("input:checked")).toHaveCount(1);
+  await picker.getByRole("button", { name: "Select all" }).click();
+  await page.getByLabel("Knowledge Retention threshold").fill("0.88");
+  await expect(scope).toContainText("3/3");
+  await scope.scrollIntoViewIfNeeded();
+  await expect(
+    page.getByRole("checkbox", { name: /I approve sharing/ }),
+  ).toBeEnabled();
+  await capture(page, "custom-sessions");
+  await checkAccessibility(page);
+  await page.getByRole("button", { name: /^Default/ }).click();
+  await expect(picker).toHaveCount(0);
+  await page.getByRole("button", { name: /Custom/ }).click();
+  await expect(page.getByLabel("Plan Adherence threshold")).toHaveValue("0.67");
+  await page.getByRole("checkbox", { name: /I approve sharing/ }).check();
+  const start = page.waitForRequest((r) => r.url().endsWith("/miner/start"));
+  await page.getByRole("button", { name: "Activate Miner" }).click();
+  const { policy } = (await start).postDataJSON();
+  expect(policy.metrics.sort()).toEqual(Object.keys(metricBits).sort());
+  expect(policy.thresholds).toEqual({
+    plan_adherence: 0.67,
+    knowledge_retention: 0.88,
+  });
+  expect(policy.trace_enabled && policy.session_enabled).toBe(true);
+});
+
+test("Custom sessions can be enabled alone and cleared without approving an empty scope", async ({
+  page,
+}) => {
+  await visit(page, { active: false });
+  await page.getByRole("button", { name: /Custom/ }).click();
+  const picker = page.locator(".mn-check-list");
+  await picker.getByRole("button", { name: "Clear", exact: true }).click();
+  await picker.getByRole("button", { name: /Sessions/ }).click();
+  await picker.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(picker.getByRole("alert")).toHaveText(
+    "Select at least one available check.",
+  );
+  const activate = page.getByRole("button", { name: "Activate Miner" });
+  await expect(activate).toBeDisabled();
+  await picker.getByRole("checkbox", { name: "Turn Relevancy" }).check();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await picker.scrollIntoViewIfNeeded();
+  await capture(page, "custom-mobile");
+  for (const panel of [picker, page.getByRole("main")]) {
+    expect(
+      await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThan(2);
+  }
+  await page.getByRole("checkbox", { name: /I approve sharing/ }).check();
+  const start = page.waitForRequest((r) => r.url().endsWith("/miner/start"));
+  await activate.click();
+  expect((await start).postDataJSON().policy).toMatchObject({
+    trace_enabled: false,
+    session_enabled: true,
+    metrics: ["turn_relevancy"],
+  });
+});
+
+test("Custom map preserves choice labels, high session bits, filters and accessible rows", async ({
+  page,
+}) => {
+  await visit(page, { custom: true, total: 50000 });
+  await ready(page, 50000);
+  await expect(
+    page.locator(".mn-issue-row").filter({ hasText: "Plan Adherence" }).first(),
+  ).toBeVisible();
+  await capture(page, "custom-map-50k");
+  await page
+    .locator(".mn-issue-row")
+    .filter({ hasText: "Plan Adherence" })
+    .first()
+    .click();
+  await page
+    .locator(".mn-issue-detail")
+    .getByRole("button", { name: /Representative/ })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Checks 1" }).click();
+  await expect(dialog.locator(".mn-probability").nth(1)).toContainText(
+    "No, a step was missing",
+  );
+  await expect(dialog.locator(".mn-probability").nth(1)).toContainText("82.0%");
+  await capture(page, "custom-question");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Reset view" }).click();
+  await ready(page, 50000);
+  await page.getByRole("button", { name: "Sessions", exact: true }).click();
+  await ready(page, 12500);
+  await capture(page, "custom-session-map");
+  await page.getByRole("button", { name: "Filters" }).click();
+  await expect(page.getByRole("checkbox", { name: "Confidence" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("checkbox", { name: "Turn Relevancy" }).check();
+  await page.getByRole("button", { name: "Done" }).click();
+  const count = population(12500, true, false, true).filter(
+    (r) => !!(r.mask & metricBits.turn_relevancy),
+  ).length;
+  await ready(page, count);
+  await expect(page.locator(".mn-issue-row").first()).toContainText(
+    "Turn Relevancy",
+  );
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  await expect(page.getByRole("grid")).toHaveAttribute(
+    "aria-rowcount",
+    String(count + 1),
+  );
+  await expect(page.getByRole("grid")).toContainText("Turn Relevancy");
+});
+
+test("Recommended settings need only approval and activate for new traffic", async ({
+  page,
+}) => {
+  const calls = await visit(page, { active: false });
+  const approval = page.getByRole("checkbox", { name: /I approve sharing/ });
+  await expect(approval).toBeEnabled();
+  await expect(page.locator(".mn-option[open]")).toHaveCount(0);
+  await expect(page.locator(".mn-option > summary")).toHaveText([
+    "Default checks",
+    "Evidence and privacy",
+    "Project event cap",
+    "Usage estimate",
+  ]);
+  await expect(page.locator(".mn-setup").getByText(/Gemini/)).toHaveCount(1);
+  await expect(page.locator(".mn-titlebar")).toHaveText("Miner");
+  await expect(page.locator(".mn-setup > form:first-child")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Check mode", level: 2 }),
+  ).toBeVisible();
+  await expect(page.locator(".mn-titlebar h1")).toHaveCSS("font-size", "18px");
+  await expect(page.locator(".mn-titlebar h1")).toHaveCSS(
+    "font-family",
+    /Mono/i,
+  );
+  await checkAccessibility(page);
+  await approval.focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Tab");
+  const button = page.getByRole("button", { name: "Activate Miner" });
+  await expect(button).toBeFocused();
+  await expect(button).toHaveCSS("font-size", "12px");
+  await capture(page, "approved");
+  const start = page.waitForRequest((r) => r.url().endsWith("/miner/start"));
+  await page.keyboard.press("Enter");
+  expect((await start).postDataJSON()).toMatchObject({
+    policy: {
+      mode: "automatic",
+      cap: 25000,
+      uncapped: false,
+      session_enabled: true,
+      trace_enabled: true,
+      metrics: [],
+    },
+    consent: { allow_egress: true, accept_overage: true },
+    estimate_id: "c".repeat(64),
+  });
+  await expect(page.locator(".mn-state")).toHaveText("Running");
+  await expect(page.locator(".mn-mode")).toHaveText("Default");
+  expect(calls).not.toContain("POST /miner/backfills");
+});
+
+test("Opening setup options keeps the panel anchored below the Miner heading", async ({
+  page,
+}) => {
+  await visit(page, { active: false });
+  const options = page.locator(".mn-options");
+  const heading = page.locator(".mn-titlebar h1");
+  const approval = page.locator(".mn-approval");
+  await expect(approval.getByRole("checkbox")).toBeEnabled();
+  for (const [width, height] of [
+    [1440, 746],
+    [1280, 640],
+    [390, 667],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const title = (await heading.boundingBox())!;
+    const panel = (await options.boundingBox())!;
+    expect(panel.y - title.y - title.height).toBe(24);
+    await capture(page, "setup-closed-" + width);
+    const summaries = await options.locator(".mn-option > summary").all();
+    for (const [index, summary] of summaries.entries()) {
+      await summary.click();
+      await expect(options.locator(".mn-option[open]")).toHaveCount(1);
+      await expect(approval).toBeInViewport({ ratio: 1 });
+      if (index === 0) await capture(page, "setup-open-" + width);
+      const expanded = (await options.boundingBox())!;
+      expect(expanded.y).toBe(panel.y);
+      expect(expanded.height).toBeGreaterThan(panel.height);
+      await summary.click();
+    }
+  }
+});
+
+test("Setup scrolls as one page with approval attached below the options", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await visit(page, { active: false });
+  const main = page.getByRole("main");
+  const options = page.locator(".mn-options");
+  const approval = page.locator(".mn-approval");
+  const heading = page.locator(".mn-titlebar h1");
+  const consent = approval.getByRole("checkbox");
+  await expect(consent).toBeEnabled();
+  await expect(approval).toBeInViewport({ ratio: 1 });
+  const initial = await heading.boundingBox();
+  const panel = (await options.boundingBox())!;
+  expect(await approval.boundingBox()).toMatchObject({
+    x: panel.x,
+    y: panel.y + panel.height,
+    width: panel.width,
+  });
+  await capture(page, "setup-laptop");
+  await page.getByRole("button", { name: /Custom/ }).click();
+  await expect(consent).toBeEnabled();
+  await expect(approval).toBeInViewport({ ratio: 1 });
+  const pinned = (await approval.boundingBox())!;
+  await page.mouse.wheel(0, 360);
+  await expect
+    .poll(() => main.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  expect(
+    await options.evaluate((el) => el.scrollHeight - el.clientHeight),
+  ).toBeLessThan(2);
+  await expect(approval).toBeInViewport({ ratio: 1 });
+  expect((await approval.boundingBox())!.y).toBeCloseTo(pinned.y, 0);
+  await capture(page, "setup-mid-scroll");
+  await page.getByText("Project event cap", { exact: true }).click();
+  const cap = page.getByLabel("Events per billing period");
+  await page.keyboard.press("Tab");
+  await expect(cap).toBeFocused();
+  await expect(cap).toBeInViewport({ ratio: 1 });
+  expect(await options.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await heading.boundingBox()).toEqual(initial);
+  expect((await approval.boundingBox())!.y).toBeCloseTo(pinned.y, 0);
+  await expect(approval).toBeInViewport({ ratio: 1 });
+  await capture(page, "setup-scrolled");
+  await page.getByText("Usage estimate").click();
+  const overage = page.getByText("Estimated additional overage");
+  await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(overage).toBeInViewport({ ratio: 1 });
+  const amount = (await overage.boundingBox())!;
+  expect(amount.y + amount.height).toBeLessThanOrEqual(pinned.y);
+  expect((await approval.boundingBox())!.y).toBeCloseTo(pinned.y, 0);
+  await capture(page, "setup-bottom");
+  await page.getByText("Usage estimate").click();
+  await page.getByRole("button", { name: /^Default/ }).click();
+  await page.getByText("Project event cap", { exact: true }).click();
+  for (const width of [1100, 820, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await main.evaluate((el) => (el.scrollTop = 0));
+    if (width >= 820) {
+      const modes = page.locator(".mn-mode-picker strong");
+      expect((await modes.first().boundingBox())?.height).toEqual(
+        (await modes.last().boundingBox())?.height,
+      );
+    }
+    await expect(
+      page.getByRole("button", { name: "Activate Miner" }),
+    ).toBeInViewport({ ratio: 1 });
+    await page.mouse.move(0, 0);
+    await capture(page, "setup-" + width);
+    const top = await heading.boundingBox();
+    await page.getByText("Usage estimate").click();
+    await expect(approval).toBeInViewport({ ratio: 1 });
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(overage).toBeInViewport({ ratio: 1 });
+    const row = (await overage.boundingBox())!;
+    expect(row.y + row.height).toBeLessThanOrEqual(
+      (await approval.boundingBox())!.y,
+    );
+    await expect(heading).toBeInViewport();
+    expect((await heading.boundingBox())?.y).toBe(top?.y);
+    expect(
+      await main.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThan(2);
+    await page.getByText("Usage estimate").click();
+  }
+});
+
+test("Mobile approval stays available as keyboard focus moves through Custom checks", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 667 });
+  await visit(page, { active: false });
+  const approval = page.locator(".mn-approval");
+  const activate = page.getByRole("button", { name: "Activate Miner" });
+  await page.getByRole("button", { name: /Custom/ }).click();
+  await expect(approval.getByRole("checkbox")).toBeEnabled();
+  await expect(approval).toBeInViewport({ ratio: 1 });
+  await capture(page, "mobile-custom");
+  const checks = page.locator(".mn-check-list");
+  await checks.getByRole("checkbox").first().focus();
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    const focus = checks.locator(":focus");
+    await expect(focus).toBeInViewport({ ratio: 1 });
+    const field = (await focus.boundingBox())!;
+    expect(field.y + field.height).toBeLessThanOrEqual(
+      (await approval.boundingBox())!.y,
+    );
+    await expect(activate).toBeInViewport({ ratio: 1 });
+  }
+  await capture(page, "mobile-scrolled");
+  await approval.getByRole("checkbox").check();
+  await expect(activate).toBeEnabled();
+  await checkAccessibility(page);
+});
+
+test("Estimates block approval during loading and recover from a failed update", async ({
+  page,
+}) => {
+  const calls = await mockMiner(page, { active: false });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/miner/estimate",
+    async (route) => {
+      await pending;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await page.goto(url, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Checking local activity…")).toBeVisible();
+  await capture(page, "setup-loading");
+  release();
+  const approve = page.getByRole("checkbox", { name: /I approve sharing/ });
+  await approve.check();
+  await page.route(
+    "**/miner/estimate",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        json: { detail: "Estimate unavailable" },
+        headers: { "Access-Control-Allow-Origin": "*" },
+      }),
+    { times: 1 },
+  );
+  await page.getByText("Default checks", { exact: true }).click();
+  await page.getByLabel(/Check settled sessions/).uncheck();
+  await expect(approve).not.toBeChecked();
+  const failure = page.locator(".mn-options").getByRole("alert");
+  await expect(failure).toBeVisible();
+  await failure.scrollIntoViewIfNeeded();
+  await expect(approve).toBeDisabled();
+  await capture(page, "setup-retry");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(approve).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Activate Miner" }),
+  ).toBeDisabled();
+  expect(calls).not.toContain("POST /miner/start");
+});
+
+test("Development approval fits on one line on desktop with or without a project cap", async ({
+  page,
+}) => {
+  await visit(page, { active: false, plan: "DEVELOPMENT", example: true });
+  const note = page.getByText(/^I approve sharing selected data with Gemini/);
+  const lines = () =>
+    note.evaluate((el) =>
+      Math.round(el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)),
+    );
+  await expect(note).toContainText("charges on my provider account.");
+  await page.evaluate(() => document.fonts.ready);
+  expect(await lines()).toBe(1);
+  await page.getByText("Project event cap", { exact: true }).click();
+  await page.getByLabel("No project cap").check();
+  await expect(note).toContainText("accept uncapped provider charges.");
+  expect(await lines()).toBe(1);
+  await capture(page, "development-uncapped");
+});
+
+test("Enterprise approval reflects contract pricing when the project cap is removed", async ({
+  page,
+}) => {
+  await visit(page, { active: false, plan: "ENTERPRISE" });
+  await page.getByText("Usage estimate").click();
+  await expect(page.getByText(/contract terms apply/)).toBeVisible();
+  await page.getByText("Project event cap", { exact: true }).click();
+  await page.getByLabel(/No project cap/).check();
+  const approval = page.getByRole("checkbox", {
+    name: /I approve sharing.*contract charges without a project cap/,
+  });
+  await expect(approval).toBeEnabled();
+  await expect(approval).not.toBeChecked();
+});
+
+test("An expired billing period never looks like a zero-cost forecast", async ({
+  page,
+}) => {
+  const calls = await visit(page, {
+    active: false,
+    example: true,
+    plan: "DEVELOPMENT",
+    expired: true,
+  });
+  await expect(
+    page.getByText(/The local Development period ended on/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /I approve sharing/ }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Activate Miner" }),
+  ).toBeDisabled();
+  await expect(page.getByText("$0.00")).toHaveCount(0);
+  await capture(page, "period-ended");
+  expect(calls).not.toContain("POST /miner/start");
+});
+
 test("Activation presents an explicit project authorization", async ({
   page,
 }) => {
   await visit(page, { active: false });
-  await expect(page.getByText("Projected activity")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /I approve sharing/ }),
+  ).toBeEnabled();
   const activate = page.getByRole("button", { name: "Activate Miner" });
   await expect(activate).toBeDisabled();
   await capture(page, "onboard");
-  const explanation = page.getByText("How we estimated usage");
-  await explanation.click();
-  await expect(page.getByText("Likely reopens in sample")).toBeVisible();
-  await expect(page.getByText(/Repeating the quietest/)).toContainText(
-    "10,488–17,850",
-  );
-  await explanation.click();
-  await expect(page.getByRole("button", { name: /Automatic/ })).toHaveAttribute(
+  await expect(page.getByText("Estimated additional overage")).toBeHidden();
+  await page.getByText("Usage estimate").click();
+  await expect(page.getByText("Estimated additional overage")).toBeVisible();
+  await expect(page.getByText("$18.10", { exact: true }).first()).toBeVisible();
+  await capture(page, "usage-estimate");
+  await expect(page.getByText("How we estimated usage")).toHaveCount(0);
+  await expect(page.getByText("13,821", { exact: true })).toBeVisible();
+  await expect(page.getByText("1,771", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Default/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
   await page.getByRole("button", { name: /Custom/ }).click();
   await page.getByLabel("Task Completion threshold").fill("0.74");
+  await page.getByText("Evidence and privacy").click();
+  await page.getByText("Example of shared evidence").scrollIntoViewIfNeeded();
+  await capture(page, "evidence-options");
   await page.getByLabel("Tool calls and results").uncheck();
+  await page.getByText("Traffic and timing").click();
   const explicitClose = page.getByRole("checkbox", {
     name: /Trust explicit session closure/,
   });
@@ -130,10 +615,11 @@ test("Activation presents an explicit project authorization", async ({
   await expect(
     page.getByLabel("Argument Correctness threshold"),
   ).toBeDisabled();
+  await page.getByText("Project event cap", { exact: true }).click();
   await page.getByLabel("Events per billing period").fill("3500");
   await expect(
     page.getByRole("checkbox", {
-      name: /I approve sharing.*3,500 Miner events/,
+      name: /I approve sharing.*3,500-event project cap/,
     }),
   ).toBeVisible();
   await page.getByRole("checkbox", { name: /I approve sharing/ }).check();
@@ -145,7 +631,7 @@ test("Activation presents an explicit project authorization", async ({
     .getByRole("checkbox", { name: /I approve sharing.*uncapped/ })
     .check();
   const start = page.waitForRequest((req) =>
-    req.url().endsWith("/v1/miner/start"),
+    req.url().endsWith("/miner/start"),
   );
   await activate.click();
   const req = await start;
@@ -169,6 +655,12 @@ test("Activation presents an explicit project authorization", async ({
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator(".mn-state")).toHaveText("Running");
   await page.getByRole("button", { name: "Miner settings" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Miner settings", level: 2 }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Scope changes cancel queued scans/),
+  ).toBeVisible();
   await expect(page.getByLabel("Task Completion threshold")).toHaveValue(
     "0.74",
   );
@@ -180,26 +672,90 @@ test("Activation presents an explicit project authorization", async ({
   await expect(page.getByText(/Miner is stopped/)).toBeVisible();
 });
 
-test("Example volumes remain editable through recalculation and require fresh consent", async ({
+test("Projects with no recent matches show only a note and can still activate", async ({
   page,
 }) => {
+  const estimates: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/miner/estimate"))
+      estimates.push(request.postDataJSON());
+  });
   const calls = await visit(page, { active: false, example: true });
-  const traces = page.getByLabel("Example traces");
+  await page.getByText("Usage estimate").click();
+  const estimate = page.locator(".mn-option[open] .mn-option-body");
+  await expect(estimate).toHaveText(
+    "No estimate yet. No activity matched your settings in the last 7 days.",
+  );
+  await expect(estimate.locator("input, dl, details")).toHaveCount(0);
+  await checkAccessibility(page);
+  await capture(page, "no-activity");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture(page, "no-activity-mobile");
+  await page.setViewportSize({ width: 1440, height: 950 });
   const approval = page.getByRole("checkbox", { name: /I approve sharing/ });
   await approval.check();
-  await traces.fill("");
-  await expect(traces).toBeFocused();
-  await expect(approval).toBeDisabled();
-  await page.keyboard.type("21873");
-  await expect(traces).toHaveValue("21873");
-  await expect(page.getByText("21,873", { exact: true }).first()).toBeVisible();
+  await page.getByText("Project event cap", { exact: true }).click();
+  const cap = page.getByLabel("Events per billing period");
+  await expect(cap).toHaveValue("10000");
+  await expect(
+    page.getByText(/per event above the shared allowance/),
+  ).toBeVisible();
+  await cap.fill("3500");
   await expect(approval).not.toBeChecked();
-  await traces.fill("1.5");
-  await expect(page.getByText(/Enter whole example volumes/)).toBeVisible();
-  await expect(approval).toBeDisabled();
-  await traces.fill("22000");
   await expect(approval).toBeEnabled();
-  expect(calls).not.toContain("POST /v1/miner/start");
+  await expect(page.getByText(/Use recommended cap/)).toHaveCount(0);
+  await page.getByText("Default checks", { exact: true }).click();
+  const sessions = page.getByLabel(/Check settled sessions/);
+  await sessions.uncheck();
+  await expect(
+    page.getByRole("button", { name: "Use default cap of 9,000" }),
+  ).toBeVisible();
+  await expect(cap).toHaveValue("3500");
+  await sessions.check();
+  await page.getByText("Default checks", { exact: true }).click();
+  await page.getByRole("button", { name: "Use default cap of 10,000" }).click();
+  await expect(cap).toHaveValue("10000");
+  await expect(page.getByText(/No estimate yet/)).toBeVisible();
+  await capture(page, "default-cap");
+  expect(estimates.length).toBeGreaterThan(0);
+  for (const request of estimates)
+    expect(request).toEqual({ policy: expect.any(Object) });
+  await approval.check();
+  const start = page.waitForRequest((req) =>
+    req.url().endsWith("/miner/start"),
+  );
+  await page.getByRole("button", { name: "Activate Miner" }).click();
+  expect((await start).postDataJSON()).toMatchObject({
+    policy: { cap: 10000, uncapped: false },
+    estimate_id: "c".repeat(64),
+    consent: { allow_egress: true, accept_overage: true },
+  });
+  await expect(page.locator(".mn-state")).toHaveText("Running");
+  expect(calls).not.toContain("POST /miner/backfills");
+});
+
+test("An empty live sample keeps actual usage and independent historical estimates", async ({
+  page,
+}) => {
+  const calls = await visit(page, { example: true, total: 100 });
+  const meter = page.getByRole("button", { name: "Miner usage" });
+  await expect(meter).toContainText("14,518");
+  await expect(meter).not.toContainText("$");
+  await meter.click();
+  await expect(page.locator(".miner-subtotal")).toContainText("14,518 events");
+  const forecast = page.locator(".mn-preview");
+  await expect(forecast).toContainText("No estimate yet");
+  await expect(forecast.locator("details, dl, .mn-price")).toHaveCount(0);
+  await capture(page, "no-activity-usage");
+  await page.getByRole("button", { name: "Estimate a history scan" }).click();
+  await page
+    .getByLabel("Start UTC")
+    .fill(new Date(Date.now() - 21 * 86400000).toISOString().slice(0, 10));
+  await expect(page.getByText(/Estimated 1,000 events/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Start history scan" }),
+  ).toBeDisabled();
+  expect(calls).not.toContain("POST /miner/backfills");
 });
 
 async function ready(page: Page, total = 12840) {
@@ -252,6 +808,8 @@ test("Inspect a recurring issue, check the trace and submit a split", async ({
   await capture(page, "evidence");
   await checkAccessibility(page);
   await dialog.getByText("Provenance").scrollIntoViewIfNeeded();
+  await expect(dialog.getByText("gemini/gemini-decision-2")).toBeVisible();
+  await expect(dialog.getByText("Provider revision")).toHaveCount(0);
   await capture(page, "provenance");
   await dialog.getByRole("button", { name: "Close inspection" }).click();
   await pane.getByRole("button", { name: /Matched pass/ }).click();
@@ -396,11 +954,14 @@ test("Live area follows the chosen outline after a new trace invalidates the sna
   expect(request.postDataJSON()).not.toHaveProperty("snapshot");
   const clear = page.getByRole("button", { name: /Live area/ });
   await expect(clear).toBeVisible();
-  const canvas = page.locator(".mn-map canvas");
-  await expect(canvas).toHaveAttribute("data-ready", "true");
-  await expect(canvas).not.toHaveAttribute("data-records", "12840");
-  const n = Number(await canvas.getAttribute("data-records"));
+  // The renderer can briefly have an empty index while changing snapshots.
+  // Wait for the selected population the server actually returned.
+  const response = await request.response();
+  expect(response?.ok()).toBe(true);
+  const { total: n } = await response!.json();
   expect(n).toBeGreaterThan(50);
+  expect(n).toBeLessThan(12840);
+  await ready(page, n);
   await expect(page.locator(".mn-ribbon")).toContainText(
     n.toLocaleString("en-US"),
   );
@@ -411,9 +972,7 @@ test("Live area follows the chosen outline after a new trace invalidates the sna
   await ready(page);
   await expect(page.locator(".mn-map-caption")).toContainText("1.0×");
   await expect(page.locator(".mn-outline")).toHaveCount(0);
-  expect(calls.filter((c) => c === "POST /v1/miner/selections")).toHaveLength(
-    2,
-  );
+  expect(calls.filter((c) => c === "POST /miner/selections")).toHaveLength(2);
 });
 
 test("Keyboard exploration, filtering and exact lasso totals", async ({
@@ -507,7 +1066,7 @@ test("Limited usage, explicit billing breakdown and no history without approval"
   await expect(
     page.getByText(/Resume Miner before authorizing history/),
   ).toBeVisible();
-  expect(calls).not.toContain("POST /v1/miner/backfills");
+  expect(calls).not.toContain("POST /miner/backfills");
   await page.getByRole("button", { name: "Change cap" }).last().click();
   await expect(page.getByLabel("Events per billing period")).toBeVisible();
 });
@@ -515,24 +1074,20 @@ test("Limited usage, explicit billing breakdown and no history without approval"
 test("Hobby blocks Miner and prevents requests for project data", async ({
   page,
 }) => {
-  const calls = await visit(page, { hobby: true });
+  const calls = await visit(page, { plan: "HOBBY" });
   await expect(page.getByText("Unlock Miner")).toBeVisible();
   await expect(page.getByRole("link", { name: "View plans" })).toHaveAttribute(
     "href",
     /settings\/plans$/,
   );
-  expect(calls.every((c) => c === "GET /v1/miner")).toBeTruthy();
+  expect(calls.every((c) => c === "GET /miner")).toBeTruthy();
   await expect(page.locator("canvas")).toHaveCount(0);
 });
 
-test("Accessibility in both themes, no flags and narrow layouts", async ({
-  page,
-}) => {
+test("Accessibility with no flags and narrow layouts", async ({ page }) => {
   await visit(page, { passing: true, total: 400 });
   await ready(page, 400);
   await expect(page.getByText("No flags in this view")).toBeVisible();
-  await checkAccessibility(page);
-  await page.getByRole("button", { name: "Use light mode" }).click();
   await checkAccessibility(page);
   for (const [width, height] of [
     [1194, 834],
@@ -701,6 +1256,37 @@ test("Render fifty thousand individual records and measure redraws", async ({
   if (dir) console.log("Miner synthetic timing", JSON.stringify(report));
 });
 
+test("Project switcher keeps focus without a mouse outline and shows keyboard focus", async ({
+  page,
+}) => {
+  await visit(page, { active: false });
+  const trigger = page
+    .locator("aside")
+    .getByRole("button", { name: "travel-assistant" });
+  const menu = page.getByRole("menu");
+  const home = page.locator("aside").getByRole("link", { name: "Home" });
+
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  // The modal menu intercepts clicks outside it, including at the trigger.
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveCSS("outline-style", "none");
+
+  await page.keyboard.press("Tab");
+  await expect(home).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).not.toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).not.toHaveCSS("outline-style", "none");
+});
+
 test("Project switches clear issue selection, generation and permissions", async ({
   page,
 }) => {
@@ -713,7 +1299,9 @@ test("Project switches clear issue selection, generation and permissions", async
     .getByRole("button", { name: "travel-assistant" })
     .click();
   await page.getByText("inventory-agent", { exact: true }).click();
-  await expect(page.locator(".mn-project")).toHaveText("inventory-agent");
+  await expect(
+    page.locator("aside").getByRole("button", { name: "inventory-agent" }),
+  ).toBeVisible();
   await expect(page.getByText(/An organization admin or owner/)).toBeVisible();
   await expect(page.locator(".mn-issue-detail")).toHaveCount(0);
   await expect(page.locator(".mn-map")).toHaveCount(0);
@@ -739,8 +1327,8 @@ test("Revoking an active project clears cached points, receipts and header contr
       headers: { "Access-Control-Allow-Origin": "*" },
     });
   };
-  await page.route("**/v1/miner", blocked);
-  await page.route("**/v1/miner/session-links?*", blocked);
+  await page.route((url) => url.pathname === "/miner", blocked);
+  await page.route((url) => url.pathname === "/miner/session-links", blocked);
   await page.getByRole("switch", { name: "Show session connections" }).click();
   await expect(page.getByText("Unlock Miner")).toBeVisible();
   await expect(
@@ -767,7 +1355,7 @@ test("History requires renewed consent when volume or reanalysis changes", async
   await page.getByLabel("Event limit").fill("120");
   await expect(page.getByText(/Estimated 120 events/)).toBeVisible();
   await confirm.check();
-  expect(calls).not.toContain("POST /v1/miner/backfills");
+  expect(calls).not.toContain("POST /miner/backfills");
   const req = page.waitForRequest(
     (r) => r.method() === "POST" && r.url().endsWith("/backfills"),
   );
@@ -798,7 +1386,7 @@ test("Concurrent publication recovers one coherent map and inbox", async ({
   await expect(
     page.getByText("This view changed.", { exact: false }),
   ).toHaveCount(0);
-  expect(calls.filter((c) => c === "POST /v1/miner/viewport")).toHaveLength(1);
+  expect(calls.filter((c) => c === "POST /miner/viewport")).toHaveLength(1);
 });
 
 test("Timeline exposes model boundaries and filters to one scoring policy", async ({
@@ -813,9 +1401,11 @@ test("Timeline exposes model boundaries and filters to one scoring policy", asyn
   await page.getByRole("button", { name: "Filters" }).click();
   const version = page.getByRole("combobox", { name: "Scoring version" });
   await version.selectOption("0");
-  await expect(page.locator(".mn-filters")).toContainText(
-    "decision-2-20261215",
-  );
+  const model = page
+    .locator(".mn-filters")
+    .getByText("gemini/gemini-decision-2 · visible-4");
+  await model.scrollIntoViewIfNeeded();
+  await expect(model).toBeInViewport();
   await expect(map).not.toHaveAttribute("data-records", "12840");
   await capture(page, "versions");
   await checkAccessibility(page);
@@ -831,11 +1421,7 @@ if (process.env.MINER_TEST_API === "1") {
   test("Cross-stack worker results, session billing, activation and isolation", async ({
     page,
   }) => {
-    const failed: string[] = [];
-    page.on("response", (res) => {
-      if (res.url().includes("/v1/miner") && res.status() >= 400)
-        failed.push(res.status() + " " + new URL(res.url()).pathname);
-    });
+    const failed = trackMinerErrors(page);
     const follow = process.env.MINER_TEST_FOLLOW === "1";
     if (follow) test.setTimeout(165000);
     await visit(page, { localApi: true });
@@ -883,15 +1469,21 @@ if (process.env.MINER_TEST_API === "1") {
       .getByRole("button", { name: "travel-assistant" })
       .click();
     await page.getByText("inventory-agent", { exact: true }).click();
-    await expect(page.locator(".mn-project")).toHaveText("inventory-agent");
+    await expect(
+      page.locator("aside").getByRole("button", { name: "inventory-agent" }),
+    ).toBeVisible();
     const activate = page.getByRole("button", { name: "Activate Miner" });
     await expect(activate.or(page.locator(".mn-state"))).toBeVisible();
     if (await activate.isVisible()) {
-      await expect(page.getByText("Example volume")).toBeVisible();
+      await page.getByText("Usage estimate").click();
+      await expect(
+        page.getByText(/No activity matched your settings in the last 7 days/),
+      ).toBeVisible();
+      await page.getByText("Project event cap", { exact: true }).click();
       await page.getByLabel("Events per billing period").fill("3500");
       await expect(
         page.getByRole("checkbox", {
-          name: /I approve sharing.*3,500 Miner events/,
+          name: /I approve sharing.*3,500-event project cap/,
         }),
       ).toBeVisible();
       await page.getByRole("checkbox", { name: /I approve sharing/ }).check();
@@ -946,11 +1538,16 @@ test("Inbox filters preserve the trace population and distinguish silence from a
 test("Worker availability and shared contract limits are explicit", async ({
   page,
 }) => {
-  await visit(page, { active: false, rate: 720, dispatch: "egress_disabled" });
-  await expect(page.getByText(/Provider requests are disabled/)).toBeVisible();
+  await visit(page, { active: false, rate: 720, dispatch: "worker_offline" });
+  await expect(page.getByText(/No Miner worker has reported/)).toBeVisible();
   await page.getByRole("button", { name: /Custom/ }).click();
+  await page.getByText("Traffic and timing").click();
   const rpm = page.getByLabel("Requests per minute");
   await expect(rpm).toHaveValue("720");
+  await page
+    .getByRole("checkbox", { name: /Trust explicit session closure/ })
+    .scrollIntoViewIfNeeded();
+  await capture(page, "timing");
   await expect(rpm).toHaveAttribute("max", "720");
   await expect(page.getByText(/Projects share up to 720/)).toContainText(
     "1,000,000 input tokens",
@@ -960,7 +1557,9 @@ test("Worker availability and shared contract limits are explicit", async ({
     page.getByRole("button", { name: "Activate Miner" }),
   ).toBeDisabled();
   await rpm.fill("425");
-  await expect(page.getByText("Projected activity")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /I approve sharing/ }),
+  ).toBeEnabled();
 });
 
 test("Follow evidence to the selected span and identify missing references", async ({
@@ -1017,11 +1616,7 @@ if (gallery) {
   test("Stored population links real worker evidence, controls and release cohorts", async ({
     page,
   }) => {
-    const failed: string[] = [];
-    page.on("response", (res) => {
-      if (res.url().includes("/v1/miner") && res.status() >= 400)
-        failed.push(res.status() + " " + new URL(res.url()).pathname);
-    });
+    const failed = trackMinerErrors(page);
     await page.emulateMedia({ reducedMotion: "reduce" });
     const firstTile = page.waitForResponse((r) =>
       new URL(r.url()).pathname.endsWith("/miner/map/0/0/0"),
@@ -1084,9 +1679,6 @@ if (gallery) {
       await toggle.click();
       await expect(canvas).toHaveAttribute("data-segments", "0");
     }
-    await page.getByRole("button", { name: "Use light mode" }).click();
-    await capture(page, "journeys-light");
-    await page.getByRole("button", { name: "Use dark mode" }).click();
     const rows = page.locator(".mn-issue-row");
     const filter = page.getByRole("combobox", { name: "Issue inbox filter" });
     await filter.selectOption("singletons");
@@ -1170,9 +1762,7 @@ if (gallery) {
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Miner usage" }).click();
     await expect(page.locator(".miner-subtotal")).toContainText("events");
-    await expect(
-      page.getByText(/Adjust the full-period example below/),
-    ).toHaveCount(0);
+    await expect(page.getByLabel("Traces per period")).toHaveCount(0);
     await capture(page, "journeys-usage");
     expect(failed).toEqual([]);
     expect(
@@ -1228,15 +1818,13 @@ test("Changed terms require explicit review before a separate resume", async ({
   await save.click();
   await expect(resume).toBeEnabled();
   await expect(page.getByText(/billing terms changed/)).toHaveCount(0);
-  expect(calls.filter((c) => c.startsWith("PATCH "))).toEqual([
-    "PATCH /v1/miner",
-  ]);
-  expect(calls).not.toContain("POST /v1/miner/resume");
+  expect(calls.filter((c) => c.startsWith("PATCH "))).toEqual(["PATCH /miner"]);
+  expect(calls).not.toContain("POST /miner/resume");
   await resume.click();
   await expect(
     page.getByRole("button", { name: "Pause", exact: true }),
   ).toBeVisible();
-  expect(calls).toContain("POST /v1/miner/resume");
+  expect(calls).toContain("POST /miner/resume");
 });
 
 test("Compare equal UTC periods, keep exact workflow filters and drill into an earlier issue", async ({
@@ -1245,7 +1833,7 @@ test("Compare equal UTC periods, keep exact workflow filters and drill into an e
   const requests: URL[] = [];
   page.on("request", (r) => {
     const u = new URL(r.url());
-    if (u.pathname.includes("/v1/miner/overview")) requests.push(u);
+    if (u.pathname.includes("/miner/overview")) requests.push(u);
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await visit(page);
@@ -1308,32 +1896,6 @@ test("Compare equal UTC periods, keep exact workflow filters and drill into an e
   await expect(
     page.getByRole("button", { name: /Workflow · hotel_booking/ }),
   ).toHaveCount(0);
-});
-
-test("Theme switching survives a blocked local preference store", async ({
-  page,
-}) => {
-  await page.addInitScript(() => {
-    const get = Storage.prototype.getItem,
-      set = Storage.prototype.setItem;
-    Storage.prototype.getItem = function (key) {
-      if (key === "pp:miner:theme")
-        throw new DOMException("Storage denied", "SecurityError");
-      return get.call(this, key);
-    };
-    Storage.prototype.setItem = function (key, value) {
-      if (key === "pp:miner:theme")
-        throw new DOMException("Quota exceeded", "QuotaExceededError");
-      return set.call(this, key, value);
-    };
-  });
-  await visit(page);
-  await ready(page);
-  await page.getByRole("button", { name: "Use light mode" }).click();
-  await page.getByRole("button", { name: "Use dark mode" }).click();
-  await expect(
-    page.getByRole("button", { name: "Use light mode" }),
-  ).toBeVisible();
 });
 
 test("Coverage explains metric denominators and unassessed work without another request", async ({
@@ -1399,7 +1961,7 @@ test("Rolling cohorts advance on a quiet project without moving the map or inter
   await expect(lasso).toHaveAttribute("aria-pressed", "true");
   await page.clock.setFixedTime(now + 7200000);
   await foreground();
-  expect(calls).not.toContain("POST /v1/miner/viewport");
+  expect(calls).not.toContain("POST /miner/viewport");
   await lasso.click();
   await expect(lasso).toHaveAttribute("aria-pressed", "false");
   const advance = page.waitForRequest((req) =>
@@ -1487,11 +2049,7 @@ if (process.env.MINER_TEST_PROJECTION) {
   }, info) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await trackDraws(page, true);
-    const failed: string[] = [];
-    page.on("response", (res) => {
-      if (res.url().includes("/v1/miner") && res.status() >= 400)
-        failed.push(res.status() + " " + new URL(res.url()).pathname);
-    });
+    const failed = trackMinerErrors(page);
     const world = page.waitForResponse((r) =>
       new URL(r.url()).pathname.endsWith("/miner/map/0/0/0"),
     );
@@ -1558,9 +2116,7 @@ if (process.env.MINER_TEST_PROJECTION) {
     await expect(page.locator(".mn-links-status")).toContainText("links shown");
     await capture(page, "million-isolated");
     await links.click();
-    await page.getByRole("button", { name: "Use light mode" }).click();
     await expect(canvas).toHaveAttribute("data-segments", "0");
-    await capture(page, "million-isolated-light");
     await page.getByRole("button", { name: "Zoom in", exact: true }).click();
     await expect(caption).toContainText(/29\.\d×/);
     await capture(page, "million-detail");
