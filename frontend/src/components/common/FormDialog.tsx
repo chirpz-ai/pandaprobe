@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
@@ -9,6 +9,8 @@ import { Button, type ButtonProps } from "@/components/ui/Button";
 interface FormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  trigger?: ReactElement;
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
   title: string;
   titleIcon?: ReactNode;
   description?: ReactNode;
@@ -23,6 +25,8 @@ interface FormDialogProps {
 export function FormDialog({
   open,
   onOpenChange,
+  trigger,
+  onEscapeKeyDown,
   title,
   titleIcon,
   description,
@@ -57,9 +61,11 @@ export function FormDialog({
 
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+      {trigger && <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>}
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60" />
         <Dialog.Content
+          onEscapeKeyDown={onEscapeKeyDown}
           className={cn(
             "fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 bg-surface p-6 animate-fade-in",
             destructive ? "border border-error/30" : "border border-border",
@@ -76,6 +82,7 @@ export function FormDialog({
               {title}
             </Dialog.Title>
             <Dialog.Close
+              aria-label="Close"
               disabled={loading}
               className="text-text-muted hover:text-text transition-colors disabled:opacity-50"
             >
