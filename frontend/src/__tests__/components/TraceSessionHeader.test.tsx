@@ -6,7 +6,8 @@ import { formatDateTime } from "@/lib/utils/format";
 import { makeTrace } from "../fixtures/trace";
 
 const mockToast = jest.fn();
-jest.mock("next/navigation", () => ({ useRouter: () => ({}) }));
+const mockBack = jest.fn();
+jest.mock("next/navigation", () => ({ useRouter: () => ({ back: mockBack }) }));
 jest.mock("@/components/providers/ToastProvider", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
@@ -32,6 +33,23 @@ const actions = {
   hasPendingEval: false,
   scoreCount: 0,
 };
+
+it.each([
+  { kind: "session", detail: session },
+  { kind: "trace", detail: makeTrace() },
+])(
+  "returns to the previous page from the $kind detail header",
+  async ({ detail }) => {
+    mockBack.mockClear();
+    const user = userEvent.setup();
+    render(<TraceSessionHeader detail={detail} {...actions} />);
+    const back = screen.getByRole("button", { name: "Go back" });
+    await user.tab();
+    expect(back).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("shows the session summary inline and keeps the full details in Metadata", async () => {
   const user = userEvent.setup();

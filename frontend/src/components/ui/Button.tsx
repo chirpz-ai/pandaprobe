@@ -5,6 +5,8 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "@radix-ui/react-slot";
 import { cn } from "@/lib/utils/cn";
 
+const ghost = "text-text-dim hover:text-text hover:bg-surface-hi";
+
 const buttonVariants = cva(
   "inline-flex cursor-pointer items-center justify-center gap-2 rounded-control whitespace-nowrap font-mono text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50",
   {
@@ -13,7 +15,8 @@ const buttonVariants = cva(
         primary: "bg-primary text-bg hover:bg-accent border border-primary",
         secondary:
           "bg-surface text-text border border-border hover:bg-surface-hi hover:border-border-hi",
-        ghost: "text-text-dim hover:text-text hover:bg-surface-hi",
+        ghost,
+        back: `${ghost} shrink-0 border border-transparent hover:border-border-hi`,
         destructive:
           "bg-error/10 text-error border border-error/30 hover:bg-error/20",
         info: "bg-info/10 text-info border border-info/40 hover:bg-info/20",
@@ -45,6 +48,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : "button";
     return (
       <Comp
+        data-variant={variant}
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         {...props}

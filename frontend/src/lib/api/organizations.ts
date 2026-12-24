@@ -48,9 +48,11 @@ export async function deleteOrganization(orgId: string): Promise<void> {
 
 export async function listMembers(
   orgId: string,
+  signal?: AbortSignal,
 ): Promise<MembershipResponse[]> {
   const res = await client.get<MembershipResponse[]>(
     `/organizations/${orgId}/members`,
+    { signal },
   );
   return res.data;
 }

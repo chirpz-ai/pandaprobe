@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.billing.entities import USAGE_COUNTERS, BillingReport, UsageRecord
@@ -79,7 +79,7 @@ class BillingReportRepository:
         ).scalar_one()
         reports = await self.list_for_usage(report.usage_record_id)
         if "events" in report.requests:
-            # Advance all three counters to the same confirmed snapshot. The cumulative
+            # Advance all counters to the same confirmed snapshot. The cumulative
             # event count orders reservations even if workers deliver them out of order.
             charged = (r for r in reports if "events" in r.requests)
             confirmed_counts = {}
@@ -128,6 +128,28 @@ class BillingReportRepository:
             .all()
         )
 
+    async def link_reset_invoice(
+        self, org_id: UUID, subscription_id: str, start: datetime, end: datetime, invoice_id: str
+    ) -> None:
+        """Only an exact paid receipt can supply the missing invoice ID of a reset."""
+        reset = select(BillingReportModel.id).where(
+            BillingReportModel.usage_record_id == UsageRecordModel.id,
+            BillingReportModel.stripe_subscription_id == subscription_id,
+            BillingReportModel.status == "cycle_reset",
+        )
+        await self._session.execute(
+            update(UsageRecordModel)
+            .where(
+                UsageRecordModel.org_id == org_id,
+                UsageRecordModel.period_start == start,
+                UsageRecordModel.period_end == end,
+                UsageRecordModel.billed.is_(True),
+                UsageRecordModel.stripe_invoice_id.is_(None),
+                reset.exists(),
+            )
+            .values(stripe_invoice_id=invoice_id)
+        )
+
     async def recent_closures(self, since: datetime) -> list[tuple[UUID, datetime, datetime, UUID]]:
         """Follow up only explicitly closed periods, never automatically rebill legacy history."""
         rows = (
@@ -139,7 +161,12 @@ class BillingReportRepository:
                     BillingReportModel.id,
                 )
                 .join(BillingReportModel, BillingReportModel.usage_record_id == UsageRecordModel.id)
-                .where(BillingReportModel.closing_invoice_id.is_not(None), BillingReportModel.created_at >= since)
+                .where(
+                    or_(
+                        BillingReportModel.closing_invoice_id.is_not(None), BillingReportModel.status == "cycle_reset"
+                    ),
+                    BillingReportModel.created_at >= since,
+                )
                 .order_by(BillingReportModel.updated_at, BillingReportModel.id)
                 .limit(200)
             )

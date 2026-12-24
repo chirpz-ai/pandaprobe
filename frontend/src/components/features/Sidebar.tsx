@@ -8,7 +8,8 @@ import {
   LayoutDashboard,
   ListTree,
   Layers,
-  CheckCircle,
+  FlaskConical,
+  Pickaxe,
   BarChart3,
   Building2,
   Users,
@@ -120,7 +121,7 @@ function SettingsBackButton({
 }) {
   const btn = (
     <Button
-      variant="ghost"
+      variant="back"
       aria-label={label}
       onClick={onClick}
       className={cn(
@@ -171,11 +172,15 @@ function SwitcherDropdown({
   side?: "right" | "bottom";
   footerAction?: { label: string; icon: React.ReactNode; onSelect: () => void };
 }) {
+  // Radix restores focus even when a click on the trigger dismisses the modal menu.
+  const [pointerDismissed, setPointerDismissed] = useState(false);
   const trigger = (
     <DropdownMenu.Trigger
+      onBlur={() => setPointerDismissed(false)}
       className={cn(
         "flex w-full items-center gap-3 px-3 py-2 text-sm font-mono transition-colors duration-150",
         "text-text hover:bg-surface-hi",
+        pointerDismissed && "outline-none",
         collapsed && "justify-center px-2",
       )}
     >
@@ -212,6 +217,10 @@ function SwitcherDropdown({
           side={side}
           align="start"
           sideOffset={side === "right" ? 8 : 4}
+          onPointerDownOutside={({ detail }) => {
+            const { button, ctrlKey } = detail.originalEvent;
+            setPointerDismissed(button === 0 && !ctrlKey);
+          }}
           className="z-50 min-w-[200px] max-h-[300px] overflow-y-auto bg-surface border border-border p-1 shadow-lg"
         >
           {items.map((item) => (
@@ -319,7 +328,12 @@ export function Sidebar() {
       {
         label: "Evaluations",
         href: projectBase ? `${projectBase}/evaluations` : orgBase,
-        icon: <CheckCircle className="h-4 w-4" />,
+        icon: <FlaskConical className="h-4 w-4" />,
+      },
+      {
+        label: "Miner",
+        href: projectBase ? `${projectBase}/miner` : orgBase,
+        icon: <Pickaxe className="h-4 w-4" />,
       },
       {
         label: "Analytics",

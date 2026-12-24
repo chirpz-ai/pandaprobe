@@ -1,4 +1,17 @@
 export const queryKeys = {
+  miner: {
+    all: (org: string, project: string) => ["miner", org, project] as const,
+    view: (
+      scope: { org: string; project: string },
+      resource: string,
+      params?: object,
+    ) =>
+      [
+        ...queryKeys.miner.all(scope.org, scope.project),
+        resource,
+        params ?? {},
+      ] as const,
+  },
   organizations: {
     all: ["organizations"] as const,
     list: () => [...queryKeys.organizations.all, "list"] as const,
@@ -23,13 +36,19 @@ export const queryKeys = {
     all: (projectId: string) => ["traces", projectId] as const,
     list: (projectId: string, params: Record<string, unknown>) =>
       [...queryKeys.traces.all(projectId), params] as const,
-    detail: (traceId: string) => ["traces", "detail", traceId] as const,
+    detail: (projectId: string, traceId: string) =>
+      [...queryKeys.traces.all(projectId), "detail", traceId] as const,
+    scores: (projectId: string, traceId: string) =>
+      [...queryKeys.traces.detail(projectId, traceId), "scores"] as const,
   },
   sessions: {
     all: (projectId: string) => ["sessions", projectId] as const,
     list: (projectId: string, params: Record<string, unknown>) =>
       [...queryKeys.sessions.all(projectId), params] as const,
-    detail: (sessionId: string) => ["sessions", "detail", sessionId] as const,
+    detail: (projectId: string, sessionId: string) =>
+      [...queryKeys.sessions.all(projectId), "detail", sessionId] as const,
+    scores: (projectId: string, sessionId: string) =>
+      [...queryKeys.sessions.detail(projectId, sessionId), "scores"] as const,
   },
   evaluations: {
     traceRuns: {

@@ -1,0 +1,112 @@
+---
+title: "Start mining a project"
+description: "Screen new agent executions, control usage and investigate a recurring failure."
+icon: "pickaxe"
+---
+
+A booking tool returns an inventory rejection inside an HTTP 200 response. The assistant still tells the user the room is booked. The trace completed normally, but **Task Completion** can flag the mismatch. The issue inbox groups similar failures so you can find other affected bookings.
+
+Miner screens new traces and settled conversations for each project you activate. It uses Gemini Decision 2 to score checks and keeps references to the evidence behind them. A flag gives you a place to start investigating. Confirm the outcome against your application before drawing conclusions about the cause.
+
+![Trace map for a synthetic travel project. The top issue is Inventory rejected with success claim.](/assets/miner/population.webp)
+
+## Activate once
+
+An organization owner or admin can activate Miner on **Startup**, **Enterprise** or a local **Development** installation. Hobby projects need an upgrade. If you self-host, [configure the worker](/miner/operations) first.
+
+1. Select your project and open **Miner**. **Default** is already selected. It runs up to five trace checks and one session check as evidence permits.
+2. Open **Evidence and privacy** to review what Miner can send to Gemini. You can exclude fields, tools and tags. **Usage estimate** previews eligible traffic and projected overage without sending evidence to Gemini.
+3. Keep the suggested **Project event cap**, enter your own limit or explicitly choose **No project cap**. Approve data sharing and the applicable charges, then select **Activate Miner**.
+
+![Default activation with no matching activity in the last seven days and a 10,000-event project cap](/assets/miner/activation.webp)
+
+**No estimate yet?** Miner looks at the last seven complete UTC days. If no activity matches, you can still activate it. With both scopes enabled and no sample, the suggested cap is 10,000 events per billing period. The suggestion assumes 9,000 trace scans and 1,000 session scans. To evaluate older traces, [start a backfill](#scan-historical-activity).
+
+<Warning>
+The worker sends selected evidence and questions to the paid Gemini Decisions API through LiteLLM. Use a field name such as `billing_reference` at any depth, or a path such as `output.documents.text`. Case and separators are ignored. An array index in an exclusion applies to every member. If a required field is removed, Miner skips the affected check. Automated redaction can miss sensitive information inside free text. Remove protected data at the source. Keep Miner off where the destination or retention terms conflict with your requirements.
+</Warning>
+
+## Change settings
+
+Open **Settings** to edit the saved configuration. **Custom** lets you choose from [17 checks](/miner/checks), tune thresholds and set traffic and timing rules. An execution must have every required tag and match one of the selected environments. Exclusions take priority.
+
+Approve the updated settings and choose **Save settings**. If authorized scans are still running, pause Miner and wait for them to finish. Saving a paused project leaves it paused. Choose **Resume** when you're ready.
+
+- Changing scope, such as the selected checks or environments, cancels queued work and applies the new scope to future activity.
+- Changing only thresholds updates flags on retained results without another Gemini call or event. It leaves the underlying scores intact.
+- If data sharing or pricing terms change, use **Review terms** and save a new approval before resuming.
+
+## Read the map
+
+Choose **Traces** for individual executions or **Sessions** for settled conversations. The map, table and inbox follow the same filters. Start with a time range, environment and release. Under **Filters**, narrow the view to a workflow, result or scoring version. Selecting multiple failed checks requires a match on all of them.
+
+Select **Assessed** to see coverage by check and reasons for missing assessments. If 1,000 traces were assessed but only 300 had usable retrieval evidence, 15 flags among those 300 Faithfulness scores give a 5% flag rate. The remaining 700 traces have no Faithfulness verdict. A quiet inbox alone cannot establish that the agent is working well.
+
+- **Explore.** Drag to pan and scroll to zoom. With the map focused, use the arrow keys, `+` and `-`, or press `0` to fit the population. Zoom into a density marker to see individual executions. Distance between groups has no statistical meaning.
+- **Select an area.** Choose **Lasso selection** and draw an outline. The server counts matching executions even in dense regions. Choose **Isolate selection** to filter the view or **Clear selection** to remove the outline. If the map changes, **Follow this area live** reapplies the shape to incoming results. Both selection types expire after two minutes.
+- **Follow a conversation.** In **Traces**, turn on **Session paths** to connect consecutive traces in the same session. Hidden turns break the line. In a trace's detail panel, choose **Show adjacent turns** to step through the conversation. Viewing paths is free and works with session checks disabled.
+
+## Investigate a recurring issue
+
+1. Open an item in the **Issue inbox**. Read **Why grouped** to see the shared workflow, failed check, tool behavior or error. Choose **Isolate** to focus the map on its members.
+2. Under **Examples**, open a representative failure and compare it with a matched pass when available. A trace appears once on the map but can belong to several issues. Adding issue counts can double-count traces.
+3. In **Decision checks**, review the score, threshold, question contributions and skipped checks. Follow the **Evidence** links to the original trace or span. **Related issues** takes you back to the map with a shortcut to reopen the trace.
+
+The trace opens in a sidebar over the map. In this example, **Task Completion** flagged the booking. **Faithfulness** has no score because the trace lacks retrieval context. Under **Evidence**, compare the `reserve_hotel` output (**E1**) with the assistant's final reply (**E2**).
+
+![Miner trace map focused on the booking issue, with Task Completion expanded and both evidence links visible in the trace sidebar](/assets/miner/evidence.webp)
+
+<Tip>
+Inspecting existing results is free. **Evaluate with reasoning** opens a separate [LLM-as-judge evaluation](/evaluation/setup/run-eval-ui). Submitting it uses one additional event per selected metric for that trace or session.
+</Tip>
+
+Choose **Review issue** to record a decision and reason. Use **assign** to give an organization member ownership or **unassign** to return the issue to triage. You can also set a group aside, split it or merge it with another issue. Review decisions preserve the underlying observations.
+
+## Compare releases
+
+Choose **Compare** above the map, then select **Releases** or **Previous period**. Release comparison needs two releases. Period comparison needs a finite time range and uses the immediately preceding window of equal length. Custom ranges use execution time in UTC and exclude the end.
+
+![Two release maps with separate counts of flagged, assessed and eligible traces](/assets/miner/releases.webp)
+
+In this example, Miner flagged 789 traces in v2.8.0 and 197 in v2.7.1. The newer release handled about four times the traffic. As a share of **assessed** traces, the flag rates are nearly equal at 7.9% and 7.8%.
+
+Check coverage and traffic mix before interpreting a change. To follow one failure, open the issue's **Release recurrence** section. It uses the population eligible for that issue's check. Compare like workflows at similar release ages and look at the uncertainty intervals.
+
+## Check for missed failures
+
+Open **Table → Review**. Take a random sample from the current filters, inspect passed or uncertain executions, or review local signals that did not produce a flagged check. **Resample** draws another set of up to 25 existing results. Select a row to inspect its evidence. None of these actions creates an evaluation.
+
+If your application records a Boolean trace score named `miner.outcome`, use true for success and false for failure. **Conflicting outcomes** shows passed traces whose latest successful annotation or programmatic outcome is false. The value prompts review. It cannot change a metric or confirm a defect automatically. Other score names and automated judgments are ignored.
+
+## Know what you pay for
+
+> Miner usage is the sum of decision trace evaluations and decision session evaluations. Each completed scan counts as one event, even when it checks several metrics. Trace ingestion counts separately.
+
+Three ingested traces plus three published trace scans and one published session scan use **seven events**. Miner accounts for four. Existing manual generative evaluations continue to count per target and metric. Viewing, clustering, provider retries and reuse of existing results consume no additional events. A published uncertain assessment can count when it has a valid score. A target with no usable decision score costs zero Miner events.
+
+On **Startup**, all projects share 100,000 included events per billing period. If the organization expects to use 95,000 events, adding 10,000 Miner events puts it 5,000 over the allowance. At \$0.004 per additional event, that adds **\$20** to the bill.
+
+Your organization's contract determines **Enterprise** pricing. **Development** records simulated PandaProbe events. Your own Gemini account can still incur charges.
+
+Select the event counter in the Miner header to open **Usage and backfills**. **Published events** shows the project total, reservations, remaining capacity and reset time. Under **Daily usage**, choose **Live**, **Catch-up** or **Backfill** to filter the chart. The period total still includes every origin.
+
+![Usage and backfills showing published events, daily trace and session scans and the historical scan form](/assets/miner/usage.webp)
+
+Here, 14,518 published events and three reservations leave 10,479 events under the 25,000-event cap. The forecast below the chart projects activity through the end of this billing period. It accounts for the project cap and shared organization allowance. Recent volume, reopened sessions and missing evidence can all change actual usage. When no recent activity matches, actual usage and historical scan estimates remain available.
+
+The project cap covers trace and session scans, including approved history. Commitments include pending reservations. Warnings appear at 80% and 95%. At 100%, new work is limited until the cap changes or the period resets. The cap does not limit ingestion, manual evaluations or other projects. Uncapped scanning continues at the agreed rate beyond the included allowance.
+
+## Pause, resume and catch up
+
+**Pause** cancels queued work and stops new dispatches. Authorized scans may finish and use a reserved event. **Resume** covers new activity. To stop a project, open **Settings → Stop Miner** and confirm. Queued work is cancelled. Existing results remain available within retention. **Start** resumes scanning new activity only.
+
+### Scan historical activity
+
+1. Open **Usage and backfills → Historical scans**. Choose **Last gap** when available to cover an interruption. For a backfill, select a custom window of up to 366 days. **Start UTC** is inclusive and **End UTC** is exclusive. To cover March 1 through March 7, choose March 1 and March 8.
+2. Set **Scope** to **Traces** or **Sessions**. History uses the time traces arrived in PandaProbe. Include the entire conversation for a session scan. If you imported older traces today, their execution dates in the explorer can differ from the dates you need here.
+3. Set an **Event limit**. Miner considers targets in arrival order. Already covered targets can use places in this window without creating a new charge. **Skip rescans** is the default. **Include rescans** authorizes a fresh analysis that can charge again.
+4. Review the estimate, approve the limit once and choose **Start backfill** or **Start catch-up**. Previewing a window does not start a scan. Miner must be running with current approval to start the job.
+
+You can cancel queued work from the job list. Scans already dispatched can finish. Check **Published events** for actual usage, since completed job counts can include free replays.
+
+See [checks and instrumentation](/miner/checks) for eligibility and correction rules, or [Investigation Context v1](/miner/investigation-context) for a read-only evidence export.

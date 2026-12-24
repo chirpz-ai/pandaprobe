@@ -17,6 +17,7 @@ from app.core.billing.plans import get_plan_config, overage_by_item, plan_pricin
 from app.infrastructure.db.repositories.billing_repo import BillingRepository
 from app.infrastructure.db.repositories.billing_report_repo import BillingReportRepository
 from app.logging import logger
+from app.registry.constants import SubscriptionPlan
 from app.registry.exceptions import PandaProbeError
 
 _DESCRIPTIONS = {
@@ -42,6 +43,7 @@ class BillingReportingService:
         *,
         invoice_id: str | None = None,
         closing_invoice_id: str | None = None,
+        cycle_reset: bool = False,
         allow_closed: bool = False,
     ) -> BillingReport | None:
         """Reserve only unaccounted usage; commit alongside the caller's period update."""
@@ -55,7 +57,10 @@ class BillingReportingService:
                 return existing
 
         plan = get_plan_config(sub.plan)
-        if not plan.pay_as_you_go and not previous:
+        # Contract customers can still receive a reset invoice. Their price
+        # snapshot has no event overage, but the receipt needs a period.
+        contract_reset = cycle_reset and sub.plan == SubscriptionPlan.ENTERPRISE and bool(sub.stripe_customer_id)
+        if not plan.pay_as_you_go and not previous and not contract_reset:
             return None
         pricing = previous[0].pricing if previous else plan_pricing(sub.plan)
         customer = previous[0].stripe_customer_id if previous else sub.stripe_customer_id
@@ -109,19 +114,29 @@ class BillingReportingService:
                 **({"subscription": subscription} if subscription else {}),
                 **({"invoice": invoice_id} if invoice_id else {}),
             }
-        if not requests and not closing_invoice_id:
+        if not requests and not closing_invoice_id and not cycle_reset:
             return None
-        # An empty closure marker enrolls this period for bounded late-counter checks.
-        return await self._repo.create(
-            id=report_id,
+        snapshot = dict(
             usage_record_id=usage.id,
             stripe_customer_id=customer,
             stripe_subscription_id=subscription,
-            closing_invoice_id=closing_invoice_id,
             pricing=pricing,
+            **{f"snapshot_{counter}": counts[key] for key, counter in USAGE_COUNTERS.items()},
+        )
+        if cycle_reset:
+            # Stripe can reset a cycle without issuing an invoice. Keep a
+            # non-deliverable marker for late counters, separate from any
+            # overage request whose delivery status changes independently.
+            await self._repo.create(**snapshot, requests={}, status="cycle_reset")
+            if not requests:
+                return None
+        # An empty closure marker enrolls this period for bounded late-counter checks.
+        return await self._repo.create(
+            **snapshot,
+            id=report_id,
+            closing_invoice_id=closing_invoice_id,
             requests=requests,
             status="pending" if requests else "reported",
-            **{f"snapshot_{counter}": counts[key] for key, counter in USAGE_COUNTERS.items()},
         )
 
     async def _review(self, report: BillingReport, reason: str) -> None:

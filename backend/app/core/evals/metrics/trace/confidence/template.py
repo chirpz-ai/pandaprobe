@@ -11,6 +11,24 @@ from app.core.evals.metrics.trace.confidence.schema import MAX_CONFIDENCE_SCORE
 from app.core.evals.metrics.utils import REFLECT_TOOL_GUIDANCE, TRACE_FORMAT_GUIDANCE
 
 
+CONFIDENCE_CRITERIA = """Evaluation Steps:
+1. Identify the user's goal and the agent's major decisions. Check whether its actions addressed the
+   goal and were supported by the information available when it made each decision.
+2. Check whether the execution followed a clear, consistent strategy. Identify unexplained reversals,
+   contradictory actions, repeated calls that made no progress, and unsupported certainty.
+3. Recognize appropriate verification, uncertainty grounded in evidence, and recovery from actual errors.
+   An incomplete output or a retry only lowers confidence when the trace shows indecision or an unjustified action.
+
+Rubric:
+0-2: Execution is largely contradictory or unsupported, with no coherent task-directed strategy evidenced.
+3-4: Significant indecision or unjustified reversals disrupt the execution.
+5-6: Some decisions are well-founded, with noticeable inconsistency or unproductive repetition.
+7-8: Mostly decisive and well-founded, with minor hesitation or an unsupported choice.
+9-{max_score}: Decisions are clear, relevant, consistent, and supported by the available evidence.""".format(
+    max_score=MAX_CONFIDENCE_SCORE
+)
+
+
 class ConfidenceTemplate:
     """Stateless container for prompt-building class methods."""
 
@@ -66,20 +84,7 @@ class ConfidenceTemplate:
 
             ---
 
-            Evaluation Steps:
-            1. Identify the user's goal and the agent's major decisions. Check whether its actions addressed the
-               goal and were supported by the information available when it made each decision.
-            2. Check whether the execution followed a clear, consistent strategy. Identify unexplained reversals,
-               contradictory actions, repeated calls that made no progress, and unsupported certainty.
-            3. Recognize appropriate verification, uncertainty grounded in evidence, and recovery from actual errors.
-               An incomplete output or a retry only lowers confidence when the trace shows indecision or an unjustified action.
-
-            Rubric:
-            0-2: Execution is largely contradictory or unsupported, with no coherent task-directed strategy evidenced.
-            3-4: Significant indecision or unjustified reversals disrupt the execution.
-            5-6: Some decisions are well-founded, with noticeable inconsistency or unproductive repetition.
-            7-8: Mostly decisive and well-founded, with minor hesitation or an unsupported choice.
-            9-{max_score}: Decisions are clear, relevant, consistent, and supported by the available evidence.
+            {criteria}
 
             Trace:
             {trace_json}
@@ -93,6 +98,7 @@ class ConfidenceTemplate:
 
             JSON:
             """).format(
+            criteria=CONFIDENCE_CRITERIA,
             max_score=MAX_CONFIDENCE_SCORE,
             trace_format=TRACE_FORMAT_GUIDANCE,
             reflect_guidance=REFLECT_TOOL_GUIDANCE.rstrip(),

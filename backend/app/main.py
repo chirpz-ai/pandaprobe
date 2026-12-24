@@ -89,6 +89,8 @@ app.add_middleware(
         "X-Project-ID",
         "X-Project-Name",
         "X-Request-ID",
+        "Idempotency-Key",
+        "If-None-Match",
         "Content-Type",
         "Accept",
     ],

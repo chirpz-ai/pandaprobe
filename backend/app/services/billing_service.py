@@ -6,7 +6,9 @@ webhook event processing for subscription lifecycle management.
 
 from __future__ import annotations
 
-import json
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -15,21 +17,27 @@ import redis.asyncio as aioredis
 import stripe
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.billing.entities import BillingResponse, CategoryUsage, OverageDetail, Subscription, UsageRecord
+from app.core.billing.entities import (
+    BillingReport,
+    BillingResponse,
+    CategoryUsage,
+    OverageDetail,
+    Subscription,
+    UsageRecord,
+)
 from app.core.billing.plans import get_plan_config, overage_by_item, plan_pricing, usd_cents
 from app.infrastructure.db.repositories.billing_repo import BillingRepository
 from app.infrastructure.db.repositories.billing_report_repo import BillingReportRepository
+from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
 from app.infrastructure.redis.locks import acquire_owned_lock, release_owned_lock
 from app.logging import logger
 from app.registry.constants import (
     OVERAGE_LOCK_PREFIX,
     OVERAGE_LOCK_TTL,
-    SUB_CACHE_PREFIX,
-    SUB_CACHE_TTL,
     SubscriptionPlan,
     SubscriptionStatus,
 )
-from app.registry.exceptions import NotFoundError, PandaProbeError
+from app.registry.exceptions import ConflictError, NotFoundError, PandaProbeError
 from app.registry.settings import settings
 from app.services.usage_service import UsageService
 
@@ -44,7 +52,8 @@ _STRIPE_MAX_RETRIES = 2
 #: diverge and moved fields read back as ``None``. See ``test_stripe_api_contract``.
 STRIPE_API_VERSION = "2026-03-25.dahlia"
 
-#: The only ``billing_reason`` that closes a period; the rest invoice within one.
+#: Only a renewal invoice can close a period on its own. A billing-cycle
+#: reset requires independent confirmation from the current subscription.
 _RENEWAL_BILLING_REASON = "subscription_cycle"
 
 
@@ -128,6 +137,21 @@ def _invoice_subscription_id(invoice: object) -> str | None:
     return getattr(subscription, "id", None)
 
 
+def _subscription_status(stripe_sub: object) -> SubscriptionStatus:
+    """Map Stripe's effective state to the local access categories.
+
+    Keep the existing active trial and past-due grace paths. Stripe paused,
+    unpaid, incomplete, expired and unrecognized states grant no access.
+    A delayed payment event alone cannot reactivate a suspended plan.
+    """
+    return {
+        "active": SubscriptionStatus.ACTIVE,
+        "trialing": SubscriptionStatus.ACTIVE,
+        "past_due": SubscriptionStatus.PAST_DUE,
+        "canceled": SubscriptionStatus.CANCELED,
+    }.get(getattr(stripe_sub, "status", None), SubscriptionStatus.INCOMPLETE)
+
+
 def _get_sub_period(stripe_sub: object) -> tuple[datetime, datetime]:
     """Extract billing period timestamps from a Stripe Subscription object.
 
@@ -142,13 +166,28 @@ def _get_sub_period(stripe_sub: object) -> tuple[datetime, datetime]:
     )
 
 
-def _invoice_period(invoice: object) -> tuple[datetime, datetime]:
-    """Read the ending renewal period, never the subscription's mutable period."""
+def _invoice_window(invoice: object) -> tuple[datetime, datetime] | None:
+    """Proration receipts may have no elapsed usage interval."""
     start = getattr(invoice, "period_start", None)
     end = getattr(invoice, "period_end", None)
     if type(start) is not int or type(end) is not int or not 0 < start < end:
-        raise PandaProbeError("Renewal invoice has no valid billing period; reconciliation required.")
+        return None
     return datetime.fromtimestamp(start, timezone.utc), datetime.fromtimestamp(end, timezone.utc)
+
+
+def _invoice_period(invoice: object) -> tuple[datetime, datetime]:
+    """A renewal must identify the exact ending window."""
+    window = _invoice_window(invoice)
+    if window is None:
+        raise PandaProbeError("Renewal invoice has no valid billing period; reconciliation required.")
+    return window
+
+
+def _amends_period(sub: Subscription, start: datetime, end: datetime) -> bool:
+    """A change inside the active window requires the current Stripe subscription."""
+    return sub.current_period_start <= start < sub.current_period_end and (
+        start != sub.current_period_start or end != sub.current_period_end
+    )
 
 
 async def get_billing_overview(org_id: UUID, session: AsyncSession, redis_client: aioredis.Redis) -> BillingResponse:
@@ -158,9 +197,11 @@ async def get_billing_overview(org_id: UUID, session: AsyncSession, redis_client
     if sub is None:
         raise NotFoundError("No subscription found for this organization.")
 
-    counts = await UsageService(redis_client, session).get_period_counts(org_id, sub.current_period_start)
-    total_events = sum(counts.values())
     usage = await repo.get_current_usage_record(org_id, sub.current_period_start)
+    counts, projects = await UsageService(redis_client, session).billing_snapshot(
+        org_id, sub.current_period_start, usage
+    )
+    total_events = sum(counts.values())
     reports = await BillingReportRepository(session).list_for_usage(usage.id) if usage else []
     pricing = reports[0].pricing if reports else plan_pricing(sub.plan)
     plan = get_plan_config(sub.plan)
@@ -170,8 +211,8 @@ async def get_billing_overview(org_id: UUID, session: AsyncSession, redis_client
         remaining = None if included is None else max(0, included - total_events)
     else:
         # Category-priced periods can exhaust one allowance while another still has room.
-        included = sum(pricing[category] for category in counts)
-        remaining = sum(max(0, pricing[category] - count) for category, count in counts.items())
+        included = sum(pricing[category] for category in counts if category in pricing)
+        remaining = sum(max(0, pricing[category] - count) for category, count in counts.items() if category in pricing)
 
     overage_events = sum(overage_by_item(counts, pricing).values()) if pay_as_you_go else 0
     rate = Decimal(pricing["unit_price"])
@@ -195,6 +236,10 @@ async def get_billing_overview(org_id: UUID, session: AsyncSession, redis_client
         traces=CategoryUsage(used=counts["traces"]),
         trace_evals=CategoryUsage(used=counts["trace_evals"]),
         session_evals=CategoryUsage(used=counts["session_evals"]),
+        decision_trace_evals=CategoryUsage(used=counts["decision_trace_evals"]),
+        decision_session_evals=CategoryUsage(used=counts["decision_session_evals"]),
+        miner_events=sum(item["miner_events"] for item in projects),
+        projects=projects,
         total_events=total_events,
         included_events=included,
         remaining_events=remaining,
@@ -212,6 +257,7 @@ class BillingService:
     def __init__(self, session: AsyncSession, *, redis_client: aioredis.Redis | None = None) -> None:
         self._session = session
         self._repo = BillingRepository(session)
+        self._decision_ledger = DecisionLedger(session)
         self._redis = redis_client
         self._overage_lock_tokens: dict[UUID, str] = {}
         _ensure_stripe_configured()
@@ -226,13 +272,7 @@ class BillingService:
         if self._redis is None:
             return
         try:
-            cache_key = f"{SUB_CACHE_PREFIX}{org_id}"
-            sub = await self._repo.get_subscription_by_org(org_id)
-            if sub is None:
-                await self._redis.delete(cache_key)
-                return
-            payload = sub.model_dump(mode="json")
-            await self._redis.set(cache_key, json.dumps(payload), ex=SUB_CACHE_TTL)
+            await UsageService(self._redis, self._session).refresh_subscription_cache(org_id)
         except Exception:
             logger.warning("warm_sub_cache_failed", org_id=str(org_id))
 
@@ -262,6 +302,17 @@ class BillingService:
             return
         await release_owned_lock(self._redis, f"{OVERAGE_LOCK_PREFIX}{org_id}", token)
         self._overage_lock_tokens.pop(org_id, None)
+
+    @asynccontextmanager
+    async def _overage_guard(self, org_id: UUID, *, required: bool) -> AsyncIterator[None]:
+        """Hold the reporting lock through the transaction which changes its period."""
+        if required and not await self.acquire_overage_lock(org_id):
+            raise PandaProbeError("Overage reporting is busy. Retry the webhook.")
+        try:
+            yield
+        finally:
+            if required:
+                await self.release_overage_lock(org_id)
 
     # -- Checkout & Portal ----------------------------------------------------
 
@@ -347,6 +398,8 @@ class BillingService:
             snapshot_trace_count=usage.trace_count,
             snapshot_trace_eval_count=usage.trace_eval_count,
             snapshot_session_eval_count=usage.session_eval_count,
+            snapshot_decision_trace_eval_count=usage.decision_trace_eval_count,
+            snapshot_decision_session_eval_count=usage.decision_session_eval_count,
         )
 
     async def report_overages_to_stripe(
@@ -377,15 +430,22 @@ class BillingService:
         customer_id = obj.customer
         subscription_id = obj.subscription
 
-        stripe_sub = stripe.Subscription.retrieve(subscription_id)
+        stripe_sub = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
+        if _subscription_status(stripe_sub) == SubscriptionStatus.CANCELED:
+            # A delayed checkout must not reinstate a terminated agreement.
+            return
         period_start, period_end = _get_sub_period(stripe_sub)
 
-        existing = await self._repo.get_subscription_by_org(org_id)
+        existing = await self._repo.get_subscription_by_org(org_id, lock=True)
+        if existing and existing.stripe_subscription_id == subscription_id:
+            # Checkout and its initial usage row commit together. Only the
+            # billing handlers can close or amend a subsequent period.
+            return
         if existing:
             await self._repo.update_subscription(
                 org_id,
                 plan=plan.value,
-                status=SubscriptionStatus.ACTIVE.value,
+                status=_subscription_status(stripe_sub).value,
                 stripe_customer_id=customer_id,
                 stripe_subscription_id=subscription_id,
                 current_period_start=period_start,
@@ -396,6 +456,7 @@ class BillingService:
             await self._repo.create_subscription(
                 org_id=org_id,
                 plan=plan,
+                status=_subscription_status(stripe_sub),
                 stripe_customer_id=customer_id,
                 stripe_subscription_id=subscription_id,
                 period_start=period_start,
@@ -407,22 +468,87 @@ class BillingService:
         await self._warm_sub_cache(org_id)
         logger.info("checkout_completed", org_id=str(org_id), plan=plan.value)
 
+    async def _still_current(self, sub: Subscription, subscription_id: str) -> bool:
+        """Fence a provider lookup without holding the subscription lock during network I/O."""
+        locked = await self._repo.get_subscription_by_stripe_subscription(subscription_id, lock=True)
+        if locked is None or locked.org_id != sub.org_id:
+            # The original agreement no longer owns this organization's usage.
+            return False
+        if locked != sub:
+            # A different event changed this agreement during the read. Ask
+            # for redelivery so the next attempt sees fresh provider state.
+            raise PandaProbeError("Subscription changed during reconciliation. Retry the webhook.")
+        return True
+
+    async def _apply_period(
+        self, sub: Subscription, start: datetime, end: datetime, *, live: object | None, draft: str | None = None
+    ) -> BillingReport | None:
+        """Apply an ordinary renewal or an independently confirmed change inside the open period."""
+        from app.services.billing_reporting_service import BillingReportingService
+
+        if not _amends_period(sub, start, end):
+            await self._repo.advance_period(sub.org_id, start, end)
+            return None
+        if (
+            getattr(live, "id", None) != sub.stripe_subscription_id
+            or _get_sub_period(live) != (start, end)
+            or start >= end
+        ):
+            raise ConflictError("Stripe has not confirmed these billing dates.")
+        reset = start != sub.current_period_start
+        if reset:
+            # A plain overlap, even by one second, is never evidence of a reset.
+            anchor = getattr(live, "billing_cycle_anchor", None)
+            if type(anchor) is not int or anchor != start.timestamp() or start > datetime.now(timezone.utc):
+                raise ConflictError("The overlapping period does not match the effective Stripe billing anchor.")
+        else:
+            cancel_at = getattr(live, "cancel_at", None)
+            # Removing a scheduled cancellation restores the longer, original cycle.
+            restored = end > sub.current_period_end and (
+                cancel_at is None or (type(cancel_at) is int and cancel_at > end.timestamp())
+            )
+            if cancel_at != end.timestamp() and not restored:
+                raise ConflictError("The period change does not match the effective Stripe cancellation date.")
+
+        cutoff = start if reset else end
+        await self._decision_ledger.amend_period(sub, cutoff, reset=reset)
+        if self._redis is not None:
+            await UsageService(self._redis, self._session).sync_to_database(
+                sub.org_id, period_start=sub.current_period_start, period_end=sub.current_period_end
+            )
+        await self._repo.resize_open_period(sub, cutoff)
+        if not reset:
+            return None
+        # As on cancellation, seal usage independently of Stripe collection.
+        # The next cycle can start even when Stripe issues no immediate invoice.
+        report = await BillingReportingService(self._session).stage(
+            sub, sub.current_period_start, cycle_reset=True, invoice_id=draft
+        )
+        await self._repo.mark_billed(sub.org_id, sub.current_period_start, stripe_invoice_id=None)
+        await self._repo.advance_period(sub.org_id, start, end)
+        return report
+
     async def _sync_invoice_period(self, sub: Subscription, obj: object) -> UsageRecord:
         """Sync the ending period; missing or mismatched history needs reconciliation."""
         period_start, period_end = _invoice_period(obj)
         usage = await self._repo.get_current_usage_record(sub.org_id, period_start)
+        # Legacy Redis keys identify a UTC day. Only the current subscription
+        # can corroborate a missing row before restoring counters from Redis.
+        if usage is None and (period_start, period_end) != (sub.current_period_start, sub.current_period_end):
+            raise PandaProbeError("Invoice usage history is missing; reconciliation required.")
         if usage is not None and usage.period_end != period_end:
             raise PandaProbeError("Invoice period does not match usage history; reconciliation required.")
         if usage is not None and usage.billed:
             return usage
+        await self._decision_ledger.check_close(sub.org_id, period_start)
         if self._redis is not None:
             await UsageService(self._redis, self._session).sync_to_database(
                 sub.org_id, period_start=period_start, period_end=period_end
             )
             await self._session.flush()
         usage = await self._repo.get_current_usage_record(sub.org_id, period_start)
-        if usage is None:
-            raise PandaProbeError("Invoice usage history is missing; reconciliation required.")
+        if usage is None or usage.period_end != period_end:
+            raise PandaProbeError("Invoice usage history is missing or mismatched; reconciliation required.")
         return usage
 
     async def handle_invoice_created(self, event_data: dict) -> None:
@@ -433,7 +559,8 @@ class BillingService:
         preserve the charge as carryover for the next subscription invoice.
         """
         obj = event_data["object"]
-        if getattr(obj, "billing_reason", None) != _RENEWAL_BILLING_REASON:
+        reason = getattr(obj, "billing_reason", None)
+        if reason not in (_RENEWAL_BILLING_REASON, "subscription_update"):
             return
         subscription_id = _invoice_subscription_id(obj)
         if not subscription_id:
@@ -443,15 +570,35 @@ class BillingService:
         if sub is None:
             return
 
-        if not await self.acquire_overage_lock(sub.org_id):
-            raise PandaProbeError("Overage reporting is busy; retry the invoice webhook.")
-        try:
-            usage = await self._sync_invoice_period(sub, obj)
-            if not usage.billed:
-                await self.report_overages_to_stripe(sub.org_id, period_start=usage.period_start, invoice_id=obj.id)
-            await self._session.commit()
-        finally:
-            await self.release_overage_lock(sub.org_id)
+        # A draft can be the first event for a reset. Only a confirmed new
+        # anchor at the invoice boundary distinguishes it from a proration.
+        window = _invoice_window(obj)
+        live = None
+        if window and window[0] == sub.current_period_start and window[1] < sub.current_period_end:
+            live = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
+            if _get_sub_period(live)[0] != window[1]:
+                live = None
+        if live is None and reason == "subscription_update":
+            return
+        if not await self._still_current(sub, subscription_id):
+            return
+        async with self._overage_guard(sub.org_id, required=True):
+            if live is not None:
+                from app.services.billing_reporting_service import BillingReportingService
+
+                report = await self._apply_period(sub, *_get_sub_period(live), live=live, draft=obj.id)
+                await self._repo.update_subscription(sub.org_id, status=_subscription_status(live).value)
+                await self._session.commit()
+                await self._warm_sub_cache(sub.org_id)
+                if report:
+                    await BillingReportingService(self._session).deliver_safely(report.id)
+            else:
+                usage = await self._sync_invoice_period(sub, obj)
+                if not usage.billed:
+                    await self.report_overages_to_stripe(
+                        sub.org_id, period_start=usage.period_start, invoice_id=obj.id
+                    )
+                await self._session.commit()
 
         logger.info("invoice_created_overages_synced", org_id=str(sub.org_id))
 
@@ -471,19 +618,25 @@ class BillingService:
 
         # Resolve the subscription before taking usage locks or staging charges.
         # Renewal and its reporting obligations are then committed together.
-        stripe_sub = stripe.Subscription.retrieve(subscription_id)
+        stripe_sub = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
         new_start, new_end = _get_sub_period(stripe_sub)
+        if not await self._still_current(sub, subscription_id):
+            return
 
-        # Only a renewal closes a period: ``calculate_unreported_overages`` skips
-        # billed records, so closing the period a signup invoice *opens* would make
-        # that customer's whole first month of overage unbillable.
-        if getattr(obj, "billing_reason", None) == _RENEWAL_BILLING_REASON:
-            if not await self.acquire_overage_lock(sub.org_id):
-                raise PandaProbeError("Overage reporting is busy; retry the invoice webhook.")
-            try:
+        # A signup or ordinary proration invoice must leave the active period open.
+        reason = getattr(obj, "billing_reason", None)
+        renewal = reason == _RENEWAL_BILLING_REASON
+        amendment = _amends_period(sub, new_start, new_end)
+        reset_receipt = _invoice_window(obj) if reason == "subscription_update" else None
+        async with self._overage_guard(sub.org_id, required=renewal or amendment):
+            if amendment:
+                await self._apply_period(sub, new_start, new_end, live=stripe_sub)
+            if renewal:
                 from app.services.billing_reporting_service import BillingReportingService
 
                 usage = await self._sync_invoice_period(sub, obj)
+                if max(sub.current_period_start, new_start) < usage.period_end:
+                    raise PandaProbeError("Renewal has no subsequent subscription period. Retry the webhook.")
                 if not usage.billed:
                     await BillingReportingService(self._session).stage(
                         sub,
@@ -491,16 +644,20 @@ class BillingService:
                         closing_invoice_id=invoice_id,
                     )
                     await self._repo.mark_billed(sub.org_id, usage.period_start, invoice_id)
-                await self._repo.advance_period(sub.org_id, new_start, new_end)
-                await self._repo.get_or_create_usage_record(sub.org_id, new_start, new_end)
-                await self._repo.update_subscription(sub.org_id, status=SubscriptionStatus.ACTIVE.value)
-                await self._session.commit()
-            finally:
-                await self.release_overage_lock(sub.org_id)
-        else:
-            await self._repo.advance_period(sub.org_id, new_start, new_end)
-            await self._repo.get_or_create_usage_record(sub.org_id, new_start, new_end)
-            await self._repo.update_subscription(sub.org_id, status=SubscriptionStatus.ACTIVE.value)
+                elif not usage.stripe_invoice_id:
+                    reset_receipt = usage.period_start, usage.period_end
+            if reset_receipt:
+                # A reset invoice may arrive before or after the subscription
+                # change. An ordinary proration cannot close or relabel usage.
+                await BillingReportRepository(self._session).link_reset_invoice(
+                    sub.org_id, subscription_id, *reset_receipt, invoice_id
+                )
+            # A delayed receipt can close its own month, but its lookup must
+            # never create a new usage row for an older subscription snapshot.
+            if new_start >= sub.current_period_start:
+                if not amendment:
+                    await self._repo.advance_period(sub.org_id, new_start, new_end)
+                await self._repo.update_subscription(sub.org_id, status=_subscription_status(stripe_sub).value)
             await self._session.commit()
         await self._warm_sub_cache(sub.org_id)
         logger.info("invoice_paid", org_id=str(sub.org_id), invoice_id=invoice_id)
@@ -512,10 +669,14 @@ class BillingService:
         if not subscription_id:
             return
 
-        sub = await self._repo.get_subscription_by_stripe_subscription(subscription_id)
+        sub = await self._repo.get_subscription_by_stripe_subscription(subscription_id, lock=True)
         if sub is None:
             return
 
+        if sub.status not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE):
+            return
+        if await self._repo.invoice_already_billed(sub.org_id, obj.id):
+            return
         await self._repo.update_subscription(sub.org_id, status=SubscriptionStatus.PAST_DUE.value)
         await self._session.commit()
         await self._warm_sub_cache(sub.org_id)
@@ -529,51 +690,69 @@ class BillingService:
         if sub is None:
             return
 
-        new_status = getattr(obj, "status", "active")
-        status_map = {
-            "active": SubscriptionStatus.ACTIVE,
-            "past_due": SubscriptionStatus.PAST_DUE,
-            "canceled": SubscriptionStatus.CANCELED,
-            "incomplete": SubscriptionStatus.INCOMPLETE,
-        }
-        mapped_status = status_map.get(new_status, SubscriptionStatus.ACTIVE)
-
-        updates: dict = {"status": mapped_status.value}
-
         items_obj = getattr(obj, "items", None)
         items = items_obj.data if items_obj else []
-        if items:
-            price = getattr(items[0], "price", None)
-            price_id = price.id if price else None
-            if price_id:
-                resolved_plan = _resolve_plan_from_price_id(price_id)
-                if resolved_plan:
-                    updates["plan"] = resolved_plan.value
-                else:
-                    logger.warning(
-                        "subscription_updated_unknown_price",
-                        org_id=str(sub.org_id),
-                        price_id=price_id,
-                    )
-
-        stripe_canceled_at = getattr(obj, "canceled_at", None)
-        updates["canceled_at"] = (
-            datetime.fromtimestamp(stripe_canceled_at, tz=timezone.utc) if stripe_canceled_at else None
-        )
-
+        period = None
         if items:
             first_item = items[0]
-            period_start = getattr(first_item, "current_period_start", None)
-            period_end = getattr(first_item, "current_period_end", None)
-            if period_start and period_end:
-                await self._repo.advance_period(
-                    sub.org_id,
-                    datetime.fromtimestamp(period_start, tz=timezone.utc),
-                    datetime.fromtimestamp(period_end, tz=timezone.utc),
-                )
+            if getattr(first_item, "current_period_start", None) and getattr(first_item, "current_period_end", None):
+                period = _get_sub_period(obj)
+                if period[0] < sub.current_period_start:
+                    # Delayed snapshots cannot restore an older effective entitlement.
+                    return
 
-        await self._repo.update_subscription(sub.org_id, **updates)
-        await self._session.commit()
+        mapped_status = _subscription_status(obj)
+        access = (SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE)
+        amendment = bool(period and _amends_period(sub, *period))
+        restoring = sub.status not in access and mapped_status in access
+        live = None
+        if restoring or amendment:
+            # Event order is unspecified even within a single billing period.
+            # Only the effective subscription can restore suspended access.
+            live = await asyncio.to_thread(stripe.Subscription.retrieve, subscription_id)
+            if restoring and (
+                _subscription_status(live) != mapped_status or (period and _get_sub_period(live) != period)
+            ):
+                return
+            if amendment and _get_sub_period(live) in (period, (sub.current_period_start, sub.current_period_end)):
+                # A cancellation can already have been undone. Use the effective
+                # status and dates together, never stale cancellation metadata.
+                obj = live
+                period = _get_sub_period(live)
+                amendment = _amends_period(sub, *period)
+                mapped_status = _subscription_status(live)
+                items = live.items.data
+
+        canceled_at = getattr(obj, "canceled_at", None)
+        updates: dict = {
+            "status": mapped_status.value,
+            "canceled_at": datetime.fromtimestamp(canceled_at, tz=timezone.utc) if canceled_at else None,
+        }
+        price = getattr(items[0], "price", None) if items else None
+        if price and price.id:
+            resolved_plan = _resolve_plan_from_price_id(price.id)
+            if resolved_plan:
+                updates["plan"] = resolved_plan.value
+            else:
+                logger.warning("subscription_updated_unknown_price", org_id=str(sub.org_id), price_id=price.id)
+        if not await self._still_current(sub, subscription_id):
+            return
+        async with self._overage_guard(sub.org_id, required=amendment):
+            if period:
+                # Keep the subscription lock if the period conflicts with history.
+                # A rejected date change must still honor a simultaneous suspension.
+                try:
+                    async with self._session.begin_nested():
+                        await self._apply_period(sub, *period, live=live)
+                except ConflictError:
+                    if sub.status in access and mapped_status not in access:
+                        await self._repo.update_subscription(sub.org_id, status=mapped_status.value)
+                        await self._session.commit()
+                        await self._warm_sub_cache(sub.org_id)
+                    raise
+
+            await self._repo.update_subscription(sub.org_id, **updates)
+            await self._session.commit()
         await self._warm_sub_cache(sub.org_id)
 
         plan_label = updates.get("plan", sub.plan)
@@ -585,28 +764,55 @@ class BillingService:
         )
 
     async def handle_subscription_deleted(self, event_data: dict) -> None:
-        """Process ``customer.subscription.deleted`` -- finalize overages, then downgrade to HOBBY."""
+        """Seal usage before delivery. Retry cannot close an unrelated replacement subscription."""
+        from app.services.billing_reporting_service import BillingReportingService
+
         obj = event_data["object"]
         subscription_id = obj.id
-        sub = await self._repo.get_subscription_by_stripe_subscription(subscription_id)
+        sub = await self._repo.get_subscription_by_stripe_subscription(subscription_id, lock=True)
         if sub is None:
             return
 
         if sub.stripe_customer_id:
-            if self._redis is not None:
-                usage_svc = UsageService(self._redis, self._session)
-                await usage_svc.sync_to_database(sub.org_id)
-                await self._session.flush()
-
-            if await self.acquire_overage_lock(sub.org_id):
-                try:
-                    await self.report_overages_to_stripe(sub.org_id)
-                finally:
-                    await self.release_overage_lock(sub.org_id)
-
-            old_usage = await self._repo.get_current_usage_record(sub.org_id, sub.current_period_start)
-            if old_usage and not old_usage.billed:
-                await self._repo.mark_billed(sub.org_id, sub.current_period_start, stripe_invoice_id=None)
+            event_org = sub.org_id
+            if not await self.acquire_overage_lock(event_org):
+                raise PandaProbeError("Overage reporting is busy. Retry the cancellation webhook.")
+            try:
+                # Admission and publication take a SHARE lock on the
+                # subscription. No settlement can slip between the final
+                # snapshot and the paid period's billing fence.
+                if self._redis is not None:
+                    await UsageService(self._redis, self._session).sync_to_database(sub.org_id)
+                    await self._session.flush()
+                usage = await self._repo.get_current_usage_record(sub.org_id, sub.current_period_start)
+                if usage and not usage.billed:
+                    # Deletion can precede the scheduling or rescheduling update.
+                    # Extend an earlier cutoff only if the final item confirms
+                    # that this is still the same Stripe period.
+                    ended_at = getattr(obj, "ended_at", None)
+                    if type(ended_at) is int:
+                        cutoff = datetime.fromtimestamp(ended_at, timezone.utc)
+                        rescheduled = (
+                            cutoff > sub.current_period_end
+                            and getattr(getattr(obj, "items", None), "data", None)
+                            and _get_sub_period(obj) == (sub.current_period_start, cutoff)
+                        )
+                        if sub.current_period_start < cutoff < sub.current_period_end or rescheduled:
+                            await self._repo.resize_open_period(sub, cutoff)
+                    reporting = BillingReportingService(self._session)
+                    report = await reporting.stage(sub, sub.current_period_start)
+                    await self._repo.mark_billed(sub.org_id, sub.current_period_start, stripe_invoice_id=None)
+                    if report:
+                        # Preserve the final report's original destination.
+                        # Commit both the obligation and billing fence before
+                        # Stripe I/O. A crash leaves a recoverable intent.
+                        await self._session.commit()
+                        await reporting.deliver_safely(report.id)
+                        sub = await self._repo.get_subscription_by_stripe_subscription(subscription_id, lock=True)
+                        if sub is None:
+                            return
+            finally:
+                await self.release_overage_lock(event_org)
 
         now = datetime.now(timezone.utc)
         await self._repo.update_subscription(

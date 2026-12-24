@@ -1,0 +1,124 @@
+---
+title: "Validate Miner before rollout"
+description: "Reproduce synthetic workloads, validate billing and prepare an authorized quality study."
+icon: "flask-conical"
+---
+
+Run this checklist in a disposable environment. Passing a synthetic simulation does not establish real provider performance, label quality, deployment capacity or authorization to charge customers.
+
+## Regression tests
+
+From the repository root use `make backend-test-unit`, `make test-integration`, `make frontend-test-unit`, `make lint`, `make typecheck` and `make frontend-format-check`. The integration target owns its test database and removes test volumes on exit. Do not share its stack with a workload or another test process. Use Node 24 for the dashboard.
+
+The integration suite runs `backend/tests/integration/test_decision_engine.py` against a loopback server with synthetic responses and the installed LiteLLM SDK. On SDK upgrades verify question order, scoring, retries, safety blocks, rejected responses and project caps. A rejected scan must leave the full cap available. The next valid result must settle exactly once. No Gemini key or paid request is needed.
+
+For the Miner browser suite, use an isolated frontend with local auth and disabled telemetry. Direct the test API URL to an unused loopback port. Playwright supplies synthetic projects, layouts, issues, evidence and session paths. Only the Playwright browser receives the mocked responses. An ordinary browser tab pointed at this frontend alone has no fixture API. Install the test browser with `make frontend-e2e-install` from the repository root if needed.
+
+```bash
+cd frontend
+NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_AUTH_ENABLED=false \
+NEXT_PUBLIC_POSTHOG_KEY='' NEXT_PUBLIC_API_URL=http://127.0.0.1:43119 \
+yarn dev --hostname 127.0.0.1 --port 3109
+```
+
+In another shell, inside `frontend`, run the following command. Set `MINER_METAL=1` for native Metal on supported Macs, `MINER_CPU=1` to disable GPU and WebGL for the Canvas 2D fallback, or `MINER_SOFTWARE=1` to force SwiftShader in Chromium. The application selects Canvas 2D for software-emulated WebGL. Keep performance measurements separate by renderer.
+
+```bash
+mkdir -p /tmp/miner-screens
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:3109 MINER_SCREENSHOTS=/tmp/miner-screens \
+yarn playwright test e2e/miner.spec.ts --workers=1
+```
+
+For a focused visual check, append `-g 'Overview loads|Recommended settings|Projects with no recent matches|Default shows|Settings keeps|Usage keeps|Inspect a recurring|Compare synchronized'`. Inspect the PNGs under `/tmp/miner-screens` against the current dark dashboard.
+
+- Check **Default**, **Custom**, no recent activity and the approval bar. In **Settings**, verify that both **Save settings** and **Stop Miner** remain accessible with sections expanded.
+- Inspect the map, issue, evidence and comparison images. Confirm that abbreviated totals have exact values on focus, using the interactive tests for keyboard and pointer behavior.
+- Check the **Usage and backfills** screen with the history form visible. Switching the chart origin should leave the chart and period total in place.
+- Before publishing screenshots, use only synthetic examples. Crop out development controls and check text and chart labels at the documentation column width.
+
+An optional cross-stack fixture uses a real management router and worker with a loopback-only test identity and simulated provider. Start `python -m tests.benchmarks.browser` after the isolated database setup below. Set the customer analytics, CRM, email and Stripe secret variables to empty strings first. Add `MINER_TEST_API=1` to the Playwright command. The fixture runs a worker while the API is available. For a continuous update test, add `--follow` to the fixture and `MINER_TEST_FOLLOW=1` to Playwright. Use a fresh stack for each such run. After the second project resumes, a synthetic trace should appear on the idle screen and then publish after the normal quiet period. Stop the fixture before tearing down the test stack.
+
+For a larger travel workload, use a fresh migrated test stack and `python -m tests.benchmarks.browser --population 50000`. Set `MINER_TEST_GALLERY=50000` in place of `MINER_TEST_API` and run Playwright with `-g 'Stored population|Render fifty'`. The draw benchmark now includes requests to the PostgreSQL-backed API. It measures the first complete point buffer and redraws with and without links. Allow time for 50,000 real writes, 10,000 session closures and simulated evaluation. The number of assessments depends on evidence sufficiency. To smoke-test this path quickly, set both population values to 1,000. Do not mix fixture sizes in the same database.
+
+To measure a much larger map independently of inference, run `python -m tests.benchmarks.miner --rows 1000000 --browser` on fresh test services. After it finishes, run `python -m tests.benchmarks.browser --projection`. In the Playwright shell, add `MINER_TEST_PROJECTION=1` and select `-g 'Million-target'`. This mode serves only the fixed projection project on loopback. The stored display fixture contains 80,000 flags and one 40,000-member issue. Check the world total decoded from the tile, first paint timing, issue isolation and session links. In both renderers, the isolated issue should fit the map once, show 40,000 loaded traces and keep individual dots visible without a solid selection overlay. Zoom in and use Fit population to check the same extent. This fixture has no worker, complete evidence or activation consent. Use the travel workload above for those flows.
+
+In an earlier local benchmark on an M1 Pro with PostgreSQL, FastAPI and an optimized Next.js build, Chromium drew 50,000 stored points in 1.19 and 1.70 seconds on Metal and 1.17 seconds on Canvas 2D with the GPU disabled. During 1.8-second redraw samples with session links, Metal reached 120 draws per second and Canvas reached 116. Forcing software WebGL through SwiftShader in a separate fixture test reduced throughput to 8–9. Check your target devices and network. These local timings use simulated decisions and authentication.
+
+## Isolated workloads
+
+Use only the test Compose services on PostgreSQL 5433 and Redis 6380. Start in the repository root and export the test settings before running migrations. Begin each scenario with an empty test stack. Keep these variables in a dedicated shell. Do not use the development database or point the benchmark at a real account.
+
+```bash
+make test-db-up
+export APP_ENV=test POSTGRES_HOST=localhost POSTGRES_PORT=5433
+export POSTGRES_DB=pandaprobe_test_db REDIS_HOST=localhost REDIS_PORT=6380
+export ALLOWED_ORIGINS='["http://127.0.0.1:3109"]'
+export GEMINI_API_KEY='' MINER_DIGEST_KEY='' LITELLM_LOCAL_MODEL_COST_MAP=True
+export POSTHOG_API_KEY='' ATTIO_API_KEY='' RESEND_API_KEY='' STRIPE_SECRET_KEY=''
+make migrate
+cd backend
+```
+
+Run the Python modules with the backend virtual environment activated or with `uv run --group test python`. The harness checks the local hosts, ports, database name, environment and disabled real provider credentials. Use `make test-db-down` from the repository root when finished. This **deletes the disposable test volumes**.
+
+| Scenario | Command and checks |
+| --- | --- |
+| Failure grouping | Run `python -m tests.benchmarks.grouping --cases 2000 --seed 1129 --database`. Compare exact matching, bounded matching with and without signature memory, and the real assignment query. Includes deliberately indistinguishable root causes. The example project remains empty after rolling back the writes. Omit `--database` for a CPU-only comparison. |
+| Trace writes | `python -m tests.benchmarks.ingestion --writers 4 --batches 150 --baseline /path/to/trusted/checkout`. Use a trusted pre-Miner checkout because the harness imports its Python trace repository. Compare p95 by span count, for both active projects and those that have never opted in. The final check compares expected trace counts, session counts and session revisions. Repeat with `--sessions distinct`, `--sessions none` and `--celery-connections` for per-task connections. |
+| Worker death | `python -m tests.benchmarks.crash` runs five subprocesses sequentially and sends SIGKILL to each at a different boundary. Verify lost leases, transaction rollback, replay without a second dispatch, exactly one publication and one settlement per case. The harness advances only the synthetic target’s lease expiry. |
+| Worker fault recovery | `python -m tests.benchmarks.workers --orgs 14 --workers 5 --pool 16 --concurrency 16 --turns 85 --rate 50 --delay-ms 200 --fault-every 71 --drain 240`. Cover a 2× burst, 5× slowdown and drain with a shortened trace quiet period. |
+| Independent replicas | `python -m tests.benchmarks.fleet --seconds 600 --stress 30 --rate 40 --orgs 14 --replicas 5 --pool 4 --slots 16 --quiet 60 --delay-ms 600`. Use `--tail-every 20` to make every twentieth response take five times as long during ordinary traffic. Add `--baseline /path/to/trusted/checkout --baseline-seconds 120` to compare ingestion at both arrival rates before starting the replicas. Confirm that every replica makes progress. Compare per-phase ingestion percentiles, achieved arrival rates, per-replica peak memory and hourly visibility. The final check joins each current target to evidence from the same generation and exactly one settled event in the correct project, organization and category. Check the queued population, p95 visibility, repeated failures, deadlocks and final balances. Authorization peaks use 60 whole seconds and substitute reserved estimates when the simulator returns no usage. Each organization owns one project here. |
+| Celery under load | Add `REDIS_DB=14 CELERY_TASK_ALWAYS_EAGER=false` in front of the fleet command and append `--prefork 4`. This starts a private queue, one real Celery parent and four ingestion children. With `--baseline`, it starts and stops the old checkout's task implementation before starting the current pool. Use only a trusted local checkout. The harness verifies each task's sequence number and success, then removes its temporary timing files. No real broker jobs are consumed. |
+| Projection and API | `python -m tests.benchmarks.miner --rows 1000000` prints a synthetic project identifier. Pass it to `python -m tests.benchmarks.dashboard --project PROJECT_UUID --viewers 3 --repeat 7 --endpoints overview map/0/0/0 issues viewport filtered filtered-issues session-links nodes detail`. The latter uses in-process HTTP with synthetic authentication. Measure cold and resident reads separately. Repeat with `--churn` to invalidate the project clock and current trace hour before each concurrent viewer group. This forces a new snapshot while keeping fixture counts constant. The world tile can still reuse contributions from unchanged closed hours. Compare a cold read to subsequent reads both with and without churn. Leave time between batches to respect the normal per-minute route limits. |
+| Storage | After an isolated run, use `python -m tests.benchmarks.storage` for exact target, binding, settlement and attempt counts plus PostgreSQL table and index allocations. This includes unused space, historical rows and the cost of small shared dictionaries. The manifest sample compares equivalent uncompressed JSONB reference objects and compact locators for up to 512 bindings in physical scan order. It is separate from the disk totals. It excludes original traces, Redis, backups and replicas. WAL, temporary file and deadlock counters are cumulative. Use the fleet's start and finish deltas on a dedicated test stack. |
+| Usage | With that projection project, run `python -m tests.benchmarks.ledger --project PROJECT_UUID --rows 1000000` once. Repeat the dashboard workload with `--endpoints usage status`. Run the ledger module again with the same project and `--exceptions` once to add simulated timeouts, retries and corrections. Repeat the timings. Finally use `--compact` and repeat. The harness independently compares attempts, known usage, missing receipts, retries, estimated input, simulated costs and customer event counts before and after archival. |
+
+In prefork mode, `ingestion_ms` measures the start of serialization through the post-commit task signal. `submit_ms` measures the enqueue call. `queue_ms` includes serialization, transport and waiting. `task_ms` measures task execution. Submit and queue overlap. In direct mode, `ingestion_ms` measures the database transaction only. Compare like paths under the same contention. Run the workload without unrelated builds and capture connection, queue, database and host resource limits alongside the results.
+
+The mixed workload uses ten-turn sessions and trusted close signals. At 3,000 simulated tokens per trace and 6,000 per session, 40 traces/s plus four session snapshots/s need 8.64 million input tokens per minute before retries. At 50 traces and five session snapshots per second, demand rises to 10.8 million. That exceeds the initial 9.6 million operational budget. Test the overload explicitly and forecast an achievable admission rate for a sustained run. The simulator stops if its test backlog exceeds 30,000 targets or its local PostgreSQL database crosses 48 GiB. Adjust `--max-queue` and `--max-database-gib` to your disposable environment. Leave additional disk space for WAL and temporary files. These bounds apply only to the test harness.
+
+## Release gates
+
+- Compare active and inactive p95 ingestion against the same pre-Miner load. Target less than 5% regression and p95 trace visibility under three minutes at admitted demand. Reserve an isolated host with adequate disk and database capacity for `--seconds 86400`. Monitor queue age, faults, resource use and recovery. Archive the run parameters and logs.
+- Exercise at least three concurrent viewers. Target resident overview and tile p95 below 300 ms, first useful map under two seconds and at least 30 frames per second for 50,000 points on a named reference device. Include session links, a hot project, dense and sparse data, limited graphics, keyboard-only navigation and accessibility checks.
+- Require zero cross-project reads or writes, stale current results, unassessed passes and duplicate charges. Exercise last-slot races, lease loss, old reports, invoice cutover, corrections, source deletion and membership revocation. Compare ledger settlements, period snapshots, daily totals, Stripe simulations and the two usage screens.
+- Before real traffic, validate provider routing, question shapes, costs and terms under a separate authorization. Use an isolated, operator-funded cohort. Confirm the actual quota and limits of all linked projects. Keep a tested pause and rollback path.
+
+## Celery worker comparison
+
+After preparing the isolated test stack above, set `CELERY_TASK_ALWAYS_EAGER=false` and `REDIS_DB=14` in both local test shells. Keep credentials empty. From `backend`, run a real worker on its own test queue.
+
+```bash
+python -m celery -A app.infrastructure.queue.celery_app worker --pool=prefork --concurrency=4 --queues miner-ingestion-test --loglevel=info --without-mingle --without-gossip
+```
+
+In the other test shell, run `python -m tests.benchmarks.trace_worker --batches 180`. Inspect task completion p95 per block of 720 messages. The harness verifies each committed span, task and expected session generation. Stop the test worker and repeat with a worker started from the pre-Miner revision in a separate checkout. Keep the producer on this branch and pass `--baseline` for that pass. Compare worker execution time separately from message delivery latency, cold connections and end-to-end visibility.
+
+## Compare a frozen canary
+
+With `LITELLM_LOCAL_MODEL_COST_MAP=True` and real keys unset, run `python -m tests.benchmarks.canary` from the backend. It estimates the admission cost of 500 synthetic task traces and 100 five-turn conversations without connecting to the database. Its byte-based envelopes deliberately overestimate short inputs. Only provider usage can establish an actual token rate.
+
+Use `--requests synthetic-requests.json` to save an offline set of request bodies indexed by request fingerprint. The 14 combined or single-metric cases and 33 isolated controls all use fixed synthetic histories. The isolated controls hold the evidence constant while varying the questions. The tool has no dispatch or billing path.
+
+Run `python -m tests.benchmarks.canary --custom` separately to exercise all 17 checks on two synthetic summary tasks and their conversation. The default envelopes admit 35 trace questions and nine session questions on these deliberately compact records. Three combined cases and 31 single-check controls share evidence within each case. Use `--custom` consistently when exporting requests, saving observations and comparing these panels. The offline simulation verifies shapes and scoring only. Validate actual agreement, inapplicable choices, safety false positives, token usage and bundle interference against reviewed labels before production use.
+
+An authorized operator can collect direct Gemini responses in a separate evaluation environment and save the raw response objects under the same fingerprint keys. Keep credentials, headers and customer data out of these files. Run the following commands with distinct output names. They refuse to replace an existing file.
+
+```bash
+python -m tests.benchmarks.canary --receipts reference.json --save baseline.json
+python -m tests.benchmarks.canary --receipts candidate.json --baseline baseline.json --save comparison.json
+```
+
+Review changed flags, score deltas, unmatched metrics, model and evidence revisions and input tokens before rolling out a model change. A missing case or mismatched request blocks comparison. Results from supplied receipts do not establish label quality or prove how a receipt was obtained.
+
+## Quality study
+
+Measure model quality using recorded Gemini decisions from an authorized pilot and independent human labels for those same cases. A live request alone verifies the provider connection. It takes independent labels to measure missed failures and false alarms.
+
+For a review sample, record the filters, time, seed, lane, sample ID, selected pseudonymous cases and sample size in an authorized review environment. A seed stabilizes the order on one database version. Membership can change after corrections, deletions or new arrivals. For one uniformly seeded draw without replacement, the inclusion probability within that lane is the selected count divided by the eligible population. Overlapping enriched and random draws require their combined inclusion probabilities. Never treat an enriched group as an unbiased estimate of overall prevalence. Sample responses contain references and no source text.
+
+Use independently adjudicated, authorized labels. Draw a random prevalence sample and a separate enriched sample with known inclusion probabilities. Keep repeated cases from one execution family, customer or time window out of the held-out comparison. Compare deterministic rules, the existing judge, individual and bundled decision recipes, reduced and full evidence, and repeated decisions. Record sample sizes, missing observations, calibration, localization, cost and reviewer time. Measure the union of flags directly.
+
+Initial pilot targets are 90% precision for visible high-confidence findings, a 95% lower bound of at least 85%, 70% recall on material defects and 90% assessability on eligible instrumented workflows. Check that eight of the top ten issues are actionable and that at least 90% of audited grouped pairs merit the same investigation. Confirm the failure against independent evidence and measure recurrence after a change.
+
+If evidence is insufficient, restrict the rollout. `MINER_CALIBRATIONS` defaults to empty. Only install independently approved curves that match the exact project, workflow, environment, bundle and provider revision.

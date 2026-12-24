@@ -1,0 +1,100 @@
+---
+title: "Miner API"
+description: "Use the management API for activation, project usage, cohort snapshots, issue review and investigation."
+icon: "code"
+---
+
+Miner uses the management API at **`/miner`**, with no `/v1` prefix. In the tables below, append each suffix to this base path. For complete schemas, open the **Miner** group at `/scalar` on your backend or fetch its `/openapi.json`.
+
+Send a management bearer token and `X-Project-ID`. If you include `X-Organization-ID`, it must match the project. The server checks membership and subscription on each request. Omit `X-API-Key` even if you also supply a bearer token. In local Development with authentication disabled, open the dashboard first to provision the local identity.
+
+## Preview usage
+
+This example requests a forecast without activating the project or sending evidence to a model. Set the environment variables in a private shell. Keep bearer tokens out of logs and saved examples.
+
+```bash
+curl --fail-with-body --silent --show-error "$PANDAPROBE_URL/miner/estimate" \
+  -H "Authorization: Bearer $PANDAPROBE_TOKEN" \
+  -H "X-Organization-ID: $ORG_ID" \
+  -H "X-Project-ID: $PROJECT_ID" \
+  -H "Content-Type: application/json" \
+  --data '{"policy":{"mode":"automatic","cap":10000}}'
+```
+
+The dashboard's **Default** mode is `"mode": "automatic"` in the API. Use an integer `cap` from 1 to 2,000,000,000 events per period, or set `uncapped: true` and omit the cap. `GET /miner` returns `organization_throughput` for the shared rate. A lower project throttle is optional.
+
+Live estimates use the last seven complete UTC days of matching arrivals. If `example` is true, the sample is empty. The API falls back to 9,000 trace and 1,000 session scans per full period for enabled scopes unless you override `example_traces` or `example_sessions`. The dashboard shows that no estimate is available and still lets you activate. `recommended_cap` rounds the full-period projection up to the next hundred, with a minimum of 100. `additional_events` accounts for remaining time, cap and reservations.
+
+Use `GET /miner/metrics` to discover the 17 checks. The six entries with `automatic: true` are the candidates in Default mode. For Custom, submit unique `metric_name` values. Each enabled scope must include at least one selected check. Disable the other scope to run only trace checks or only session checks. Threshold overrides refer to selected checks. This example forecasts three trace checks and two session checks.
+
+```json
+{
+  "policy": {
+    "mode": "custom",
+    "trace_enabled": true,
+    "session_enabled": true,
+    "metrics": ["answer_relevancy", "contextual_relevancy", "confidence", "turn_relevancy", "knowledge_retention"],
+    "thresholds": {"confidence": 0.7},
+    "cap": 10000
+  }
+}
+```
+
+Copy `estimate_id` from this response into the corresponding activation, configuration or history command. It identifies the reviewed project, scope, prices, billing period and optional history window. It does not grant permission or reserve capacity. Traffic estimates can change while those terms remain valid. If a scope, term, cap or intent changes, obtain a fresh estimate and approval.
+
+### Preview a historical scan
+
+Send `POST /miner/estimate` with the saved `policy`, `origin` (`backfill` or `catch_up`), one enabled `kind` (`trace` or `session`), timezone-aware `start` and `end`, and the proposed `event_limit` (1–10,000,000). The window includes the start and excludes the end. It uses trace arrival time and must cover all turns for a session. The explorer uses execution time, which can differ for imported traces. Leave `fresh` false to reuse covered results. Setting it to true requests a potentially billable rescan.
+
+## Administrative operations
+
+Only owners and administrators can change state, sharing, spend or historical work. Check `can_manage` first. Include an opaque, unique `Idempotency-Key` of 1–128 printable non-space ASCII characters for each command. Retry a timed-out command with the identical key, principal and body. Refresh state after a conflict. Retrying with a new key can represent a new paid operation.
+
+Read `GET /miner` before making changes. Use `state` and `activated_at` for the lifecycle. The legacy `enabled` field is deprecated. Copy `version` to `expected_version`. For initial activation or a settings change, copy both strings in `required_consent` to `consent.policy_version` and `consent.price_version` and obtain explicit approval for `allow_egress: true` and `accept_overage: true` in that object. The top-level integer `policy_version` tracks configuration changes and cannot substitute for a consent version.
+
+| Method and suffix | Semantics |
+| --- | --- |
+| `GET` (base path) | Current project version, lifecycle, settings, worker readiness, permissions, consent versions and deferred work. When `requires_approval` is true, obtain a new estimate and accepted settings before restarting or resuming. |
+| `GET /metrics` | Recipe requirements, `automatic` membership, `guidance`, scope, default thresholds, question types and template revision. |
+| `POST /estimate` | Metadata-only, no-egress preview. Returns sample counts, assumptions, forecast range and incremental overage. |
+| `POST /start` | Initial activation requires `expected_version`, `estimate_id`, the chosen `policy`, and explicit `consent` to the policy and pricing versions, egress and overage. Restart an already activated, stopped project with its current version only. |
+| `PATCH` (base path) | Supply the current `expected_version`, `estimate_id`, a complete replacement policy and renewed consent. Drain authorized work before replacing policy. |
+| `POST /pause`, `POST /resume`, `POST /stop` | Send `expected_version`. A drain can outlive the response. Poll status until the intended state appears. |
+| `GET /usage` | Current billing period, actual settlements, reservations and cap, daily series and prospective estimate. `origin` (`live`, `catch_up` or `backfill`) filters the daily chart. Period totals continue to cover all origins. |
+| `POST /backfills` | Requires a running project with current consent. Send `expected_version`, `estimate_id`, `origin`, `kind`, `start`, `end`, `event_limit`, `fresh` and `accepted: true`. The interval must be in the past and at most 366 days. Catch-up is bound to the recorded gap. A 202 response contains the operation ID. |
+| `GET /backfills`, `GET /backfills/{id}`, `POST /backfills/{id}/cancel` | Inspect up to 20 jobs, with active and queued work first, poll one job or cancel unstarted work. Enqueued and completed work can include free replays. Use settled usage for billing. |
+
+## Read one cohort
+
+1. Request `GET /overview` with `kind=trace` or `kind=session`. Use timezone-aware `start` inclusive and `end` exclusive. Windows refer to the source execution. Other filters include `environment`, `workflow`, `release`, `quality`, `metric`, `issue`, `selection`, `spec`, `provider_revision` and `policy_version`. Omit `provider_revision` to include all revisions. Send an empty value to select assessments with no reported revision. Comma-separated metric names require **all** selected failures.
+2. Keep the exact filters and send the returned `snapshot` with dependent reads. Use the opaque cursor as `after` with unchanged filters and inbox lane. Node, issue and member pages default to 50 results and support `limit` up to 200. Invalidate prior pages after a 409. Never mix project handles or snapshots.
+3. Poll `GET /changes?after={watermark}` with the numeric overview watermark. When updates outpace separate reads, issue `POST /viewport` with the cohort in the query and a bounded body, for example `{"tiles":["0/0/0"],"nodes":true,"lane":"active"}`. This read needs no `Idempotency-Key`. It returns a single consistent frame with base64 tiles and optional path or issue data. Request at most 12 distinct tiles of one zoom level. Pass `bounds` and `focus` to scope a highlighted path to the viewport. A separate `conversation` node ID requests the drawer's adjacent turns across the full authorized view. All three edge collections share the frame's filters and snapshot.
+4. Clear data on project changes, sign-out, 401 or 403. An inaccessible or deleted entity may return 404. Retry temporary 429s with backoff. Treat a 409 as a request to refresh, including when a selection or issue revision has expired.
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /overview` | `eligible`, `assessed` and `counts` count each target once. `checks` gives the assessed and flagged count for each check. A target can appear under several checks. `unassessed` groups the remaining eligible targets by reason. Coverage is null for an empty cohort. Compare releases under the same filters, or pass two adjacent, equal-length UTC intervals with the same release and workflow. |
+| `GET /audit` | Supply `lane`, a nonnegative 31-bit `seed` and optional `limit` (1–100, default 25). Draw from `population`, `passed`, `uncertain`, `diagnostics` or the trace-only `outcome` group. Returns the filtered population size, sample ID, inclusion probability for one draw and current node summaries. Uses an independent read-only snapshot by default. |
+| `GET /nodes`, `GET /nodes/{id}` | Paged execution rows and a detailed assessment or reason for missing evidence. Omit `snapshot` on a standalone node to get its current generation. Changes to the inspected observation invalidate the read. Unrelated arrivals can proceed. |
+| `GET /map/{z}/{x}/{y}` | Private binary tile. Revalidate with `If-None-Match`. Zoom levels run from 0 to 12. |
+| `GET /session-links` | Consecutive turns with both endpoints in the view. Provide integer half-open bounds `x0,y0,x1,y1` and optionally a visible node ID as `focus`. Default limit 5,000 segments. Follow cursors where truncated. |
+| `POST /selections` | Send `snapshot` and a `polygon` of 3–128 integer coordinate pairs in the range 0–65,535, plus `Idempotency-Key`. Supply the returned handle as the `selection` query parameter with identical cohort filters. The default handle expires after two minutes or an earlier source change. For a live outline, send `follow_updates: true` with the map's `layout` and omit `snapshot` from both query and body. Creation counts belong to the returned snapshot. Each later frame counts the same shape again. The live handle expires after two minutes or on a deletion. It cannot cross layout, project or filter boundaries. |
+| `GET /issues`, `GET /issues/{id}`, `GET /issues/{id}/members` | Ranked groups, representative cases, comparisons and affected members. List lanes include `active`, `severe`, `singletons`, `unclassified`, `reviewing`, `quiet` and `all`. `/clusters` and `/clusters/{id}` are matching read aliases. |
+| `POST /issues/{id}/reviews` | A project member can record an action with `expected_revision`, a reason of 1–500 characters and `Idempotency-Key`. A merge requires a destination in the project. A split requires current member targets. Use `assign` with an `assignee_membership_id` from this organization's member list. Use `unassign` without a member ID to clear the owner. Neither action changes the issue status, evidence or charges. |
+| `GET /issues/{id}/context`, `GET /nodes/{id}/evidence/{handle}` | Resolve short-lived [Investigation Context v1](/miner/investigation-context) and original evidence coordinates. |
+
+## Binary tiles
+
+Both formats begin with a four-byte little-endian unsigned JSON header length, followed by that many UTF-8 bytes and exactly `records` little-endian records. Verify format, layout, snapshot, record count and length before decoding. A response using only the six original families can use `format: 1` with 16-byte records. Tiles that need the additional families use `format: 2` with 18-byte records. Check each tile independently.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0, 2 | unsigned 16-bit each | x and y in the quantized map world |
+| 4 | unsigned 64-bit | Target ID for a point or population for a density cell |
+| 12 in v1 | unsigned 16-bit | Bits 0–3 status index, 4–9 failed metrics, 10–12 primary family, 13 severe |
+| 12 in v2 | unsigned 32-bit | Bits 0–3 status index, 4–23 failed metrics, 24–28 primary family, 29 severe |
+| 14 in v1, 16 in v2 | unsigned 16-bit | One-based primary group dictionary index, or zero |
+
+The primary family is one plus the zero-based bit index in `metrics`, or zero if absent. Decode every failure independently from the mask. The primary family alone cannot represent overlapping issues. Reject unknown flag bits.
+
+The header supplies `groups`, `metrics`, `status`, `aggregate`, bounds, total and optional secondary memberships as zero-based record indices. `secondary_truncated` means the index is incomplete. Use issue members or isolate the issue for authoritative membership. A density cell cannot be used as a target ID. Drill down to a point tile. Never interpret tile dictionaries as prompts or authorization grants.

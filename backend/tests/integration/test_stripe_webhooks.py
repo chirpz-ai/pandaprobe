@@ -16,7 +16,7 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from itertools import permutations
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -177,16 +177,20 @@ def stub_stripe_subscription(monkeypatch: pytest.MonkeyPatch) -> tuple[datetime,
     """Stub ``Subscription.retrieve`` — the only outbound call on this path."""
     new_start = datetime(2026, 8, 28, tzinfo=timezone.utc)
     new_end = datetime(2026, 9, 28, tzinfo=timezone.utc)
+    _stub_period(monkeypatch, new_start, new_end)
+    return new_start, new_end
+
+
+def _stub_period(monkeypatch, start: datetime, end: datetime) -> None:
     item = MagicMock(
-        current_period_start=int(new_start.timestamp()),
-        current_period_end=int(new_end.timestamp()),
+        current_period_start=int(start.timestamp()),
+        current_period_end=int(end.timestamp()),
     )
     monkeypatch.setattr(
         stripe.Subscription,
         "retrieve",
-        lambda *args, **kwargs: MagicMock(items=MagicMock(data=[item])),
+        lambda *args, **kwargs: MagicMock(status="active", items=MagicMock(data=[item])),
     )
-    return new_start, new_end
 
 
 async def test_invoice_paid_marks_the_period_billed(
@@ -341,6 +345,241 @@ def _subscription_updated(start: datetime, end: datetime) -> dict:
     }
 
 
+def _live_subscription(monkeypatch, start: datetime, end: datetime, **changes) -> dict:
+    """Use the same Stripe shape for the signed update and the independent SDK lookup."""
+    payload = {**_subscription_updated(start, end), "cancel_at": None, "canceled_at": None, **changes}
+    live = stripe.Subscription.construct_from(payload, None)
+    monkeypatch.setattr(stripe.Subscription, "retrieve", lambda *args, **kwargs: live)
+    return payload
+
+
+async def test_custom_cancel_date_can_move_and_be_removed_without_resetting_usage(
+    deliver, db_session, redis_client, paid_subscription, monkeypatch
+):
+    start, end = paid_subscription
+    repo = BillingRepository(db_session)
+    original = await repo.get_current_usage_record(TEST_ORG_ID, start)
+    await redis_client.hset(UsageService._usage_key(TEST_ORG_ID, start), mapping={"traces": 100_005})
+    first = start + timedelta(days=12)
+    second = start + timedelta(days=18)
+    for cutoff in (first, second, end):
+        payload = _live_subscription(
+            monkeypatch,
+            start,
+            cutoff,
+            cancel_at=int(cutoff.timestamp()) if cutoff != end else None,
+            canceled_at=int((start + timedelta(days=2)).timestamp()) if cutoff != end else None,
+        )
+        for _ in range(2):
+            assert (await deliver(_event("customer.subscription.updated", payload))).status_code == 200
+        sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+        assert (sub.current_period_start, sub.current_period_end) == (start, cutoff)
+        assert (sub.canceled_at is None) == (cutoff == end)
+        [usage] = await repo.list_usage_history(TEST_ORG_ID)
+        assert usage.id == original.id and usage.period_end == cutoff and not usage.billed
+        assert usage.trace_count == 100_005 and usage.stripe_invoice_id is None
+        cached = await UsageService(redis_client, db_session).get_current_usage(TEST_ORG_ID)
+        assert cached.period_end == cutoff and cached.total_events == 100_005
+        assert not await BillingReportRepository(db_session).list_for_usage(usage.id)
+
+    # The first cancellation can arrive again after the reversal.
+    stale = {**_subscription_updated(start, first), "cancel_at": int(first.timestamp())}
+    assert (await deliver(_event("customer.subscription.updated", stale))).status_code == 200
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).current_period_end == end
+
+
+async def test_custom_cancel_proration_does_not_close_the_current_window(
+    deliver, db_session, paid_subscription, monkeypatch
+):
+    start, _ = paid_subscription
+    cutoff = start + timedelta(days=12)
+    change = _live_subscription(monkeypatch, start, cutoff, cancel_at=int(cutoff.timestamp()))
+    proration = _dahlia_invoice(
+        billing_reason="subscription_update", period_end=int((start + timedelta(days=3)).timestamp())
+    )
+    assert (await deliver(_event("invoice.created", {**proration, "status": "draft"}))).status_code == 200
+    assert (await deliver(_event("invoice.paid", proration))).status_code == 200
+    assert (await deliver(_event("customer.subscription.updated", change))).status_code == 200
+    [current] = await BillingRepository(db_session).list_usage_history(TEST_ORG_ID)
+    assert current.period_start == start and current.period_end == cutoff
+    assert not current.billed and current.stripe_invoice_id is None
+    assert not await BillingReportRepository(db_session).list_for_usage(current.id)
+
+
+def _checkout() -> dict:
+    return {
+        "id": "cs_previous_signup",
+        "object": "checkout.session",
+        "metadata": {"org_id": str(TEST_ORG_ID), "plan": "STARTUP"},
+        "customer": "cus_webhook_verify",
+        "subscription": _STRIPE_SUB_ID,
+    }
+
+
+async def test_first_checkout_opens_only_one_paid_window(deliver, db_session, paid_subscription, monkeypatch):
+    _, start = paid_subscription
+    end = start + timedelta(days=31)
+    repo = BillingRepository(db_session)
+    await repo.update_subscription(TEST_ORG_ID, plan=SubscriptionPlan.HOBBY.value, stripe_subscription_id=None)
+    await db_session.commit()
+    _live_subscription(monkeypatch, start, end)
+    for _ in range(2):
+        assert (await deliver(_event("checkout.session.completed", _checkout()))).status_code == 200
+    sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+    assert sub.plan == SubscriptionPlan.STARTUP and sub.stripe_subscription_id == _STRIPE_SUB_ID
+    current, previous = await repo.list_usage_history(TEST_ORG_ID)
+    assert previous.period_end == current.period_start == start
+    assert not current.billed and current.period_end == end
+
+
+async def test_replayed_checkout_cannot_bypass_a_cycle_reset(deliver, db_session, paid_subscription, monkeypatch):
+    start, end = paid_subscription
+    cutoff = start + timedelta(days=14)
+    change = _live_subscription(
+        monkeypatch, cutoff, cutoff + timedelta(days=31), billing_cycle_anchor=int(cutoff.timestamp())
+    )
+    assert (await deliver(_event("checkout.session.completed", _checkout()))).status_code == 200
+    repo = BillingRepository(db_session)
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).current_period_end == end
+    assert (await deliver(_event("customer.subscription.updated", change))).status_code == 200
+    current, old = await repo.list_usage_history(TEST_ORG_ID)
+    assert current.period_start == old.period_end == cutoff and old.billed and not current.billed
+
+
+async def test_cycle_reset_without_invoice_closes_only_the_truncated_period(
+    deliver, db_session, redis_client, paid_subscription, monkeypatch
+):
+    start, _ = paid_subscription
+    cutoff = start + timedelta(hours=2)
+    new_end = cutoff + timedelta(days=31)
+    await redis_client.hset(UsageService._usage_key(TEST_ORG_ID, start), mapping={"traces": 500})
+    payload = _live_subscription(monkeypatch, cutoff, new_end, billing_cycle_anchor=int(cutoff.timestamp()))
+    for _ in range(2):
+        assert (await deliver(_event("customer.subscription.updated", payload))).status_code == 200
+    repo = BillingRepository(db_session)
+    current, old = await repo.list_usage_history(TEST_ORG_ID)
+    assert (old.period_start, old.period_end, old.trace_count) == (start, cutoff, 500)
+    assert old.billed and old.stripe_invoice_id is None
+    assert (current.period_start, current.period_end) == (cutoff, new_end)
+    assert not current.billed and current.trace_count == 0
+    assert not await BillingReportRepository(db_session).pending_ids()
+    usage = UsageService(redis_client, db_session)
+    assert await usage.check_and_increment(TEST_ORG_ID, "traces", 9) == 9
+    assert (await usage.get_period_counts(TEST_ORG_ID, start))["traces"] == 500
+    assert (await usage.get_current_usage(TEST_ORG_ID)).total_events == 9
+
+
+@pytest.mark.parametrize("closed_destination", [False, True])
+async def test_cycle_reset_cannot_overlap_or_reopen_another_period(
+    deliver, db_session, paid_subscription, monkeypatch, closed_destination
+):
+    start, end = paid_subscription
+    cutoff = start + timedelta(days=14)
+    next_end = cutoff + timedelta(days=31)
+    existing = cutoff if closed_destination else end
+    repo = BillingRepository(db_session)
+    await repo.create_usage_record(TEST_ORG_ID, existing, next_end)
+    if closed_destination:
+        await repo.mark_billed(TEST_ORG_ID, existing, "in_already_paid")
+    await db_session.commit()
+    change = _live_subscription(monkeypatch, cutoff, next_end, billing_cycle_anchor=int(cutoff.timestamp()))
+    assert (await deliver(_event("customer.subscription.updated", change))).status_code == 409
+    other, original = await repo.list_usage_history(TEST_ORG_ID)
+    assert other.period_start == existing and other.billed == closed_destination
+    assert original.period_end == end and not original.billed
+    assert not await BillingReportRepository(db_session).list_for_usage(original.id)
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).current_period_start == start
+
+
+async def test_enterprise_cycle_reset_links_paid_invoice_without_usage_charges(
+    deliver, db_session, redis_client, paid_subscription, monkeypatch
+):
+    start, _ = paid_subscription
+    cutoff = start + timedelta(days=14)
+    repo = BillingRepository(db_session)
+    await repo.update_subscription(TEST_ORG_ID, plan=SubscriptionPlan.ENTERPRISE.value)
+    await db_session.commit()
+    await redis_client.hset(UsageService._usage_key(TEST_ORG_ID, start), mapping={"traces": 1_000_000})
+    change = _live_subscription(
+        monkeypatch, cutoff, cutoff + timedelta(days=31), billing_cycle_anchor=int(cutoff.timestamp())
+    )
+    invoice = _dahlia_invoice(billing_reason="subscription_update", period_end=int(cutoff.timestamp()))
+    assert (await deliver(_event("customer.subscription.updated", change))).status_code == 200
+    assert (await deliver(_event("invoice.paid", invoice))).status_code == 200
+    current, old = await repo.list_usage_history(TEST_ORG_ID)
+    assert old.billed and old.stripe_invoice_id == invoice["id"] and old.trace_count == 1_000_000
+    assert not current.billed and not await BillingReportRepository(db_session).pending_ids()
+
+
+@pytest.mark.parametrize("deleted_first", [True, False])
+@pytest.mark.parametrize("rescheduled", [True, False])
+async def test_custom_cancellation_ends_at_actual_stripe_cutoff(
+    deliver, db_session, redis_client, paid_subscription, monkeypatch, deleted_first, rescheduled
+):
+    start, _ = paid_subscription
+    if rescheduled:
+        earlier = start + timedelta(days=5)
+        initial = _live_subscription(monkeypatch, start, earlier, cancel_at=int(earlier.timestamp()))
+        assert (await deliver(_event("customer.subscription.updated", initial))).status_code == 200
+    cutoff = start + timedelta(days=10)
+    timestamp = int(cutoff.timestamp())
+    change = _live_subscription(monkeypatch, start, cutoff, cancel_at=timestamp)
+    ended = {**change, "status": "canceled", "ended_at": timestamp}
+    await redis_client.hset(UsageService._usage_key(TEST_ORG_ID, start), mapping={"traces": 101_000})
+    create = MagicMock(return_value=MagicMock(id="ii_termination"))
+    monkeypatch.setattr(stripe.InvoiceItem, "create", create)
+    events = [("customer.subscription.deleted", ended), ("customer.subscription.updated", change)]
+    if not deleted_first:
+        events.reverse()
+    for name, payload in events * 2:
+        assert (await deliver(_event(name, payload))).status_code == 200
+    _live_subscription(monkeypatch, start, cutoff, status="canceled", ended_at=timestamp)
+    assert (await deliver(_event("checkout.session.completed", _checkout()))).status_code == 200
+    repo = BillingRepository(db_session)
+    sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+    current, old = await repo.list_usage_history(TEST_ORG_ID)
+    assert sub.plan == SubscriptionPlan.HOBBY and sub.current_period_start == current.period_start
+    assert old.billed and old.period_end == cutoff and old.trace_count == 101_000
+    assert not current.billed and not current.trace_count
+    assert create.call_count == 1 and create.call_args.kwargs["amount"] == 400
+    assert create.call_args.kwargs["period"]["end"] == timestamp
+
+
+@pytest.mark.parametrize("case", ["unconfirmed_anchor", "unconfirmed_cancellation", "closed", "busy"])
+async def test_cycle_reset_requires_proof_and_an_open_period(
+    deliver, db_session, redis_client, paid_subscription, monkeypatch, case
+):
+    from app.registry.constants import OVERAGE_LOCK_PREFIX
+
+    start, end = paid_subscription
+    repo = BillingRepository(db_session)
+    cutoff = start + timedelta(days=14)
+    payload = _live_subscription(
+        monkeypatch, cutoff, cutoff + timedelta(days=31), billing_cycle_anchor=int(cutoff.timestamp())
+    )
+    if case == "unconfirmed_anchor":
+        _live_subscription(
+            monkeypatch, cutoff, cutoff + timedelta(days=31), billing_cycle_anchor=int(start.timestamp())
+        )
+    elif case == "unconfirmed_cancellation":
+        payload = _live_subscription(monkeypatch, start, cutoff)
+        payload["cancel_at"] = int(cutoff.timestamp())
+    elif case == "closed":
+        await repo.mark_billed(TEST_ORG_ID, start, "in_untouchable")
+        await db_session.commit()
+    elif case == "busy":
+        await redis_client.set(f"{OVERAGE_LOCK_PREFIX}{TEST_ORG_ID}", "another-worker", ex=60)
+    body = _event("customer.subscription.updated", payload)
+    assert (await deliver(body)).status_code == (500 if case == "busy" else 409)
+    [original] = await repo.list_usage_history(TEST_ORG_ID)
+    assert (original.period_start, original.period_end) == (start, end)
+    assert original.stripe_invoice_id == ("in_untouchable" if case == "closed" else None)
+    assert not await BillingReportRepository(db_session).list_for_usage(original.id)
+    if case == "busy":
+        await redis_client.delete(f"{OVERAGE_LOCK_PREFIX}{TEST_ORG_ID}")
+        assert (await deliver(body)).status_code == 200
+
+
 @pytest.mark.parametrize(
     "order", list(permutations(["invoice.created", "invoice.paid", "customer.subscription.updated"]))
 )
@@ -448,6 +687,139 @@ async def test_delayed_subscription_event_cannot_rewind_period(
     assert (sub.current_period_start, sub.current_period_end) == (new_start, new_end)
 
 
+async def test_invoice_cannot_copy_a_different_same_day_period_from_redis(
+    deliver, db_session, redis_client, paid_subscription, stub_stripe_subscription
+):
+    """A date-only Redis key cannot prove the start of a missing invoice window."""
+    start, end = paid_subscription
+    actual = start + timedelta(seconds=1)
+    repo = BillingRepository(db_session)
+    await db_session.execute(delete(UsageRecordModel).where(UsageRecordModel.org_id == TEST_ORG_ID))
+    await repo.update_subscription(TEST_ORG_ID, current_period_start=actual)
+    await repo.create_usage_record(TEST_ORG_ID, actual, end)
+    await db_session.commit()
+    await redis_client.hset(UsageService._usage_key(TEST_ORG_ID, actual), mapping={"traces": 101_000})
+
+    invoice = _dahlia_invoice()
+    assert (await deliver(_event("invoice.paid", invoice))).status_code >= 400
+    rows = await repo.list_usage_history(TEST_ORG_ID)
+    assert [r.period_start for r in rows] == [actual] and not rows[0].billed
+    assert not await BillingReportRepository(db_session).pending_ids()
+
+    corrected = {**invoice, "period_start": int(actual.timestamp())}
+    assert (await deliver(_event("invoice.paid", corrected))).status_code == 200
+    old = await repo.get_current_usage_record(TEST_ORG_ID, actual)
+    assert old.billed and old.stripe_invoice_id == invoice["id"] and old.trace_count == 101_000
+    assert len(await BillingReportRepository(db_session).pending_ids()) == 1
+
+
+async def test_overlapping_subscription_update_does_not_move_the_period(
+    deliver, db_session, paid_subscription, stub_stripe_subscription
+):
+    start, end = paid_subscription
+    overlap = _subscription_updated(end - timedelta(seconds=1), stub_stripe_subscription[1])
+    assert (await deliver(_event("customer.subscription.updated", overlap))).status_code >= 400
+    repo = BillingRepository(db_session)
+    sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+    assert (sub.current_period_start, sub.current_period_end) == (start, end)
+    assert len(await repo.list_usage_history(TEST_ORG_ID)) == 1
+
+    invoice = _dahlia_invoice()
+    assert (await deliver(_event("invoice.paid", invoice))).status_code == 200
+    rows = await repo.list_usage_history(TEST_ORG_ID)
+    assert len(rows) == 2 and rows[1].period_end == rows[0].period_start == end
+    assert rows[1].billed and not rows[0].billed
+
+
+async def test_disputed_dates_cannot_keep_suspended_access_active(
+    deliver, db_session, paid_subscription, stub_stripe_subscription
+):
+    from app.infrastructure.db.models import MinerPolicyModel
+    from .conftest import TEST_PROJECT_ID
+
+    db_session.add(MinerPolicyModel(project_id=TEST_PROJECT_ID, state="RUNNING"))
+    await db_session.commit()
+    start, end = paid_subscription
+    invalid = _subscription_updated(end - timedelta(seconds=1), stub_stripe_subscription[1])
+    event = _event("customer.subscription.updated", {**invalid, "status": "unpaid"})
+    assert (await deliver(event)).status_code == 409
+    repo = BillingRepository(db_session)
+    sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+    assert (sub.current_period_start, sub.current_period_end) == (start, end)
+    assert sub.status == SubscriptionStatus.INCOMPLETE
+    assert (await db_session.get(MinerPolicyModel, TEST_PROJECT_ID)).state == "PAUSED"
+    assert len(await repo.list_usage_history(TEST_ORG_ID)) == 1
+
+
+async def test_paid_renewal_retries_if_subscription_lookup_has_not_advanced(
+    deliver, db_session, paid_subscription, stub_stripe_subscription, monkeypatch
+):
+    repo = BillingRepository(db_session)
+    await repo.upsert_usage_counters(TEST_ORG_ID, *paid_subscription, trace_count=101_000)
+    await db_session.commit()
+    invoice = _dahlia_invoice()
+    body = _event("invoice.paid", invoice)
+    _stub_period(monkeypatch, *paid_subscription)
+    assert (await deliver(body)).status_code == 500
+    assert not (await repo.get_current_usage_record(TEST_ORG_ID, paid_subscription[0])).billed
+    assert not await BillingReportRepository(db_session).pending_ids()
+    _stub_period(monkeypatch, *stub_stripe_subscription)
+    assert (await deliver(body)).status_code == 200
+    current, closed = await repo.list_usage_history(TEST_ORG_ID)
+    assert not current.billed and current.period_start == closed.period_end
+    assert closed.billed and closed.stripe_invoice_id == invoice["id"]
+    assert len(await BillingReportRepository(db_session).pending_ids()) == 1
+
+
+async def test_replayed_payment_with_stale_subscription_cannot_create_a_phantom_period(
+    deliver, db_session, paid_subscription, stub_stripe_subscription, monkeypatch
+):
+    start, end = paid_subscription
+    new_start, new_end = stub_stripe_subscription
+    invoice = _dahlia_invoice()
+    assert (await deliver(_event("invoice.paid", invoice))).status_code == 200
+    _stub_period(monkeypatch, start + timedelta(seconds=1), end)
+    assert (await deliver(_event("invoice.paid", invoice))).status_code == 200
+    records = await BillingRepository(db_session).list_usage_history(TEST_ORG_ID)
+    assert [(r.period_start, r.period_end, r.billed) for r in records] == [
+        (new_start, new_end, False),
+        (start, end, True),
+    ]
+
+
+async def test_idle_month_closes_even_when_payments_arrive_in_reverse_order(
+    deliver, db_session, paid_subscription, stub_stripe_subscription, monkeypatch
+):
+    """No ingestion, usage sync or early invoice creates the intermediate row."""
+    second, third = stub_stripe_subscription
+    fourth = third + timedelta(days=30)
+    first_invoice = _dahlia_invoice()
+    for bounds in ((second, third), (third, fourth)):
+        update = _event("customer.subscription.updated", _subscription_updated(*bounds))
+        assert (await deliver(update)).status_code == 200
+    _stub_period(monkeypatch, third, fourth)
+    second_invoice = _dahlia_invoice(period_start=int(second.timestamp()), period_end=int(third.timestamp()))
+    for invoice in (second_invoice, first_invoice):
+        assert (await deliver(_event("invoice.paid", invoice))).status_code == 200
+    rows = await BillingRepository(db_session).list_usage_history(TEST_ORG_ID)
+    assert [(r.period_start, r.billed, r.stripe_invoice_id) for r in rows] == [
+        (third, False, None),
+        (second, True, second_invoice["id"]),
+        (paid_subscription[0], True, first_invoice["id"]),
+    ]
+
+
+async def test_payment_failure_after_success_does_not_reopen_dunning(
+    deliver, db_session, paid_subscription, stub_stripe_subscription
+):
+    invoice = _dahlia_invoice()
+    assert (await deliver(_event("invoice.paid", invoice))).status_code == 200
+    failed = _event("invoice.payment_failed", {**invoice, "status": "open"})
+    assert (await deliver(failed)).status_code == 200
+    sub = await BillingRepository(db_session).get_subscription_by_org(TEST_ORG_ID)
+    assert sub.status == SubscriptionStatus.ACTIVE
+
+
 async def test_partial_stripe_failure_retries_same_invoice_and_idempotency_keys(
     deliver, db_session, paid_subscription, monkeypatch
 ):
@@ -482,3 +854,158 @@ async def test_partial_stripe_failure_retries_same_invoice_and_idempotency_keys(
     assert all(call.kwargs["invoice"] == invoice["id"] for call in calls)
     old = await repo.get_current_usage_record(TEST_ORG_ID, start)
     assert old.reported_trace_count == old.reported_trace_eval_count == 51000
+
+
+@pytest.mark.parametrize("state", ["paused", "unpaid", "incomplete_expired", "future_state"])
+async def test_suspended_subscription_loses_miner_even_after_delayed_webhooks(
+    deliver,
+    db_session,
+    paid_subscription,
+    stub_stripe_subscription,
+    state,
+    monkeypatch,
+):
+    """A webhook outside the grace path cannot grant access or resume a project."""
+    from app.infrastructure.db.models import MinerPolicyModel
+    from .conftest import TEST_PROJECT_ID
+
+    db_session.add(MinerPolicyModel(project_id=TEST_PROJECT_ID, state="RUNNING"))
+    await db_session.commit()
+    repo = BillingRepository(db_session)
+    incoming = {**_subscription_updated(*stub_stripe_subscription), "status": state}
+    result = await deliver(_event("customer.subscription.updated", incoming))
+    assert result.status_code == 200
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).status == SubscriptionStatus.INCOMPLETE
+    miner = await db_session.get(MinerPolicyModel, TEST_PROJECT_ID, populate_existing=True)
+    assert miner.state == "PAUSED" and miner.reason == "entitlement_revoked"
+    old = _subscription_updated(*paid_subscription)
+    assert (await deliver(_event("customer.subscription.updated", old))).status_code == 200
+    assert (await deliver(_event("invoice.payment_failed", _dahlia_invoice(status="open")))).status_code == 200
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).status == SubscriptionStatus.INCOMPLETE
+    current = stripe.Subscription.retrieve(_STRIPE_SUB_ID)
+    current.status = state
+    monkeypatch.setattr(stripe.Subscription, "retrieve", lambda *a, **kw: current)
+    assert (await deliver(_event("invoice.paid", _dahlia_invoice()))).status_code == 200
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).status == SubscriptionStatus.INCOMPLETE
+    restored = _subscription_updated(*stub_stripe_subscription)
+    # Two same-period events can arrive out of order. An old active
+    # snapshot is insufficient to undo the effective suspension.
+    assert (await deliver(_event("customer.subscription.updated", restored))).status_code == 200
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).status == SubscriptionStatus.INCOMPLETE
+    current.status = "active"
+    assert (await deliver(_event("customer.subscription.updated", restored))).status_code == 200
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).status == SubscriptionStatus.ACTIVE
+    assert (await db_session.get(MinerPolicyModel, TEST_PROJECT_ID, populate_existing=True)).state == "PAUSED"
+
+
+async def test_cancellation_is_sealed_before_reporting_and_idempotent(
+    deliver, db_session, redis_client, paid_subscription, monkeypatch
+):
+    """The last Miner event must appear once in the pooled report, even on webhook retry."""
+    from app.infrastructure.db.engine import async_session_factory
+    from app.infrastructure.db.models import MinerPolicyModel
+    from app.infrastructure.db.repositories.decision_usage_repo import DecisionLedger
+    from app.registry.constants import OVERAGE_LOCK_PREFIX
+    from .conftest import TEST_PROJECT_ID
+
+    start, end = paid_subscription
+    repo = BillingRepository(db_session)
+    sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+    db_session.add(MinerPolicyModel(project_id=TEST_PROJECT_ID, state="RUNNING"))
+    await db_session.flush()
+    ledger = DecisionLedger(db_session)
+    scan, lease = uuid4().hex, uuid4()
+    assert await ledger.reserve(
+        project=TEST_PROJECT_ID,
+        sub=sub,
+        kind="trace",
+        origin="live",
+        scan_id=scan,
+        lease=lease,
+        expires=end,
+        cap=1,
+        now=start,
+    )
+    assert await ledger.settle(TEST_PROJECT_ID, sub, scan, lease, start)
+    await db_session.commit()
+    await redis_client.hset(UsageService._usage_key(TEST_ORG_ID, start), mapping={"traces": 100999})
+    kind = "customer.subscription.deleted"
+    event = {"id": _STRIPE_SUB_ID, "object": "subscription", "status": "canceled"}
+    body = _event(kind, event)
+    key = f"{OVERAGE_LOCK_PREFIX}{TEST_ORG_ID}"
+    await redis_client.set(key, "other-owner", ex=60)
+    assert (await deliver(body)).status_code == 500
+    assert not (await repo.get_current_usage_record(TEST_ORG_ID, start)).billed
+    assert await redis_client.get(key) == "other-owner"
+    await redis_client.delete(key)
+    create = MagicMock(return_value=MagicMock(id="ii_ending"))
+    monkeypatch.setattr(stripe.InvoiceItem, "create", create)
+    observed = []
+    original = BillingReportingService.deliver_safely
+
+    async def check_before_delivery(self, report_id):
+        async with async_session_factory() as other:
+            observed.append((await BillingRepository(other).get_current_usage_record(TEST_ORG_ID, start)).billed)
+        return await original(self, report_id)
+
+    monkeypatch.setattr(BillingReportingService, "deliver_safely", check_before_delivery)
+    assert (await deliver(body)).status_code == 200
+    assert (await deliver(_event(kind, event))).status_code == 200
+    assert observed == [True]
+    assert create.call_count == 1 and create.call_args.kwargs["amount"] == 400
+    assert create.call_args.kwargs["subscription"] == _STRIPE_SUB_ID
+    record = await repo.get_current_usage_record(TEST_ORG_ID, start)
+    assert record.billed and record.decision_trace_eval_count == record.reported_decision_trace_eval_count == 1
+    assert (await repo.get_subscription_by_org(TEST_ORG_ID)).plan == SubscriptionPlan.HOBBY
+    assert (await db_session.get(MinerPolicyModel, TEST_PROJECT_ID, populate_existing=True)).state == "PAUSED"
+
+
+@pytest.mark.parametrize("reason", ["subscription_create", "subscription_cycle"])
+@pytest.mark.parametrize("replacement", [False, True])
+async def test_subscription_change_during_invoice_lookup_does_not_restore_access(
+    deliver, db_session, paid_subscription, stub_stripe_subscription, monkeypatch, reason, replacement
+):
+    """A paid receipt on its way in cannot undo a concurrent revocation or a new checkout."""
+    from app.infrastructure.db.engine import async_session_factory
+
+    original = BillingRepository.get_subscription_by_stripe_subscription
+    changed = False
+    owner = "sub_new_checkout" if replacement else _STRIPE_SUB_ID
+
+    async def revoke_after_read(repo, subscription_id, *, lock=False):
+        nonlocal changed
+        first_read = await original(repo, subscription_id, lock=lock)
+        if first_read and not lock and not changed:
+            changed = True
+            # Simulate another webhook winning the race while the invoice
+            # handler resolves the live period outside the transaction fence.
+            async with async_session_factory.begin() as other:
+                await BillingRepository(other).update_subscription(
+                    TEST_ORG_ID, stripe_subscription_id=owner, status=SubscriptionStatus.INCOMPLETE.value
+                )
+        return first_read
+
+    monkeypatch.setattr(BillingRepository, "get_subscription_by_stripe_subscription", revoke_after_read)
+    body = _event("invoice.paid", _dahlia_invoice(billing_reason=reason))
+    result = await deliver(body)
+    assert changed
+    repo = BillingRepository(db_session)
+    sub = await repo.get_subscription_by_org(TEST_ORG_ID)
+    assert sub.stripe_subscription_id == owner and sub.status == SubscriptionStatus.INCOMPLETE
+    assert (sub.current_period_start, sub.current_period_end) == paid_subscription
+    assert not (await repo.get_current_usage_record(TEST_ORG_ID, paid_subscription[0])).billed
+    assert await repo.get_current_usage_record(TEST_ORG_ID, stub_stripe_subscription[0]) is None
+    if replacement:
+        assert result.status_code == 200
+    else:
+        assert result.status_code == 500
+        # A new lookup on the retry obtains the current subscription state.
+        current = stripe.Subscription.retrieve(_STRIPE_SUB_ID)
+        current.status = "incomplete"
+        monkeypatch.setattr(stripe.Subscription, "retrieve", lambda *a, **kw: current)
+        assert (await deliver(body)).status_code == 200
+        renewed = await repo.get_subscription_by_org(TEST_ORG_ID)
+        assert renewed.status == SubscriptionStatus.INCOMPLETE
+        assert (renewed.current_period_start, renewed.current_period_end) == stub_stripe_subscription
+        old = await repo.get_current_usage_record(TEST_ORG_ID, paid_subscription[0])
+        assert old.billed is (reason == "subscription_cycle")

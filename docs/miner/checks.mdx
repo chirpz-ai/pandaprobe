@@ -1,0 +1,133 @@
+---
+title: "Checks and instrumentation"
+description: "Record the evidence each decision check needs and interpret scores without treating missing data as a pass."
+icon: "list-check"
+---
+
+A trace is one execution. A session is an ordered conversation in the same project. Miner sends one target's compatible questions together and computes each metric independently. It never combines different customers' evidence in one request.
+
+Miner validates question IDs, answer types, labels, probabilities and token usage in LiteLLM's normalized result. A safety block or invalid response prevents publication and uses no Miner event for that attempt.
+
+## Choose your checks
+
+**Default** selects up to five trace checks and one session check, depending on the evidence available. Switch to **Custom** to choose from 14 trace checks and three session checks. **Select all** selects the available checks in the open tab. **Clear** removes that tab's selections. Leave at least one check selected overall. With no checks selected in a scope, Miner skips that scope.
+
+![Custom selection with 14 trace checks and three session checks. The example sets Knowledge Retention to 0.88.](/assets/miner/custom-checks.webp)
+
+In this example all 17 checks are selected. Raising Knowledge Retention from the default 0.5 to 0.88 makes it stricter. Thresholds range from 0 to 1. Changing only a threshold reclassifies retained scores without another provider request.
+
+A new trace scan costs one event when published, across all applicable checks. A new settled session scan costs one more. Retries and covered corrections add no events. If every check is unavailable or the judge abstains on all of them, no scan event is charged. The evidence drawer lists omitted checks, including those that would exceed the shared input limit. See [how usage is counted](/miner/get-started#know-what-you-pay-for) before adding checks that could make more targets eligible.
+
+## Supply useful evidence
+
+The extractor selects the latest applicable message from role lists, `messages`, Gemini `contents` and OpenAI Responses message arrays. It removes hidden reasoning, tool-result blocks, non-text attachments, duplicate provider fields and unrelated history. Disabling retrieval also removes common structured document, context, source and passage fields from tool and message data. A private or unusable newest request leaves the check unavailable. An earlier request never substitutes for it.
+
+Record visible requests and replies, tool spans with inputs and outcomes, and retrieval spans with the actual returned passages. Keep the trace name stable across executions of the same workflow. Use consistent environment, release, user and session identifiers. Assign distinct session IDs to unrelated conversations.
+
+The following synthetic example shows trace metadata. Use the **literal dotted keys** in your existing SDK's metadata object. The example assumes the booking action is the final task and the catalog is safe to share.
+
+```json
+{
+  "miner.terminal": true,
+  "miner.available_tools": {
+    "reserve_room": "Reserve a room for the requested dates",
+    "lookup_room": "Return availability without reserving"
+  },
+  "miner.expected_tools": ["reserve_room"],
+  "miner.plan": ["Confirm the requested dates", "Reserve a room"],
+  "miner.language": "en",
+  "miner.segment": "returning"
+}
+```
+
+## Default checks
+
+| Decision check | Evidence and interpretation |
+| --- | --- |
+| Answer Relevancy | A visible request and response. Screens whether the reply addresses the request. |
+| Task Completion | Request, visible final response and a clear task boundary. Includes available tool outcomes. For a trace in a session, set `miner.terminal` to boolean true for the final action. Set it to false for an intermediate step. Without this field, only a standalone reply that appears final can qualify. |
+| Argument Correctness | Request and recorded tool calls with input parameters. Missing arguments limit coverage. |
+| Faithfulness | Visible reply and usable passages from successful `RETRIEVER` spans. A flag concerns support in the recorded context. |
+| Tool Correctness | Request, calls, available tool descriptions and expected function names. Compares exact names without ordering and uses each actual call once. The final score is the lower of expected-tool coverage and selection rubric credit. Without expectations, a separate selection diagnostic may accompany another applicable check. It cannot produce a full score alone. |
+| Conversation Completeness | A settled conversation with visible requests and at least one assistant reply. Tool details are omitted from this check. A session finding belongs to the conversation. |
+
+Use an explicit `"miner.expected_tools": []` when no tool should run. An observed call then earns zero expected-tool credit even if its selection rubric is favorable. Omit the field when expectations are unknown. Missing tool spans cannot establish that no calls occurred.
+
+The available catalog and expected names support up to 32 entries each. Use stable function identifiers. Do not place customer information inside operation names or descriptions. Language and segment are optional matching hints. Their local identifiers are keyed hashes.
+
+## Additional Custom checks
+
+| Trace check | Evidence and interpretation |
+| --- | --- |
+| Step Efficiency | Request and ordered execution steps. Looks for unnecessary calls, repetitions and detours. |
+| Contextual Relevancy | Request and complete usable retrieval passages. Can run without a reply. Faithfulness separately compares the reply with its sources. |
+| Plan Quality | Request and the agent’s explicit public plan. Assesses whether the plan would meet the requirements. |
+| Plan Adherence | Request, explicit public plan and execution steps. Assesses whether actions followed the plan in order. |
+| Confidence | Request, visible reply and steps. Grades the agent’s decision-making with PandaProbe’s 0–10 behavior rubric. Ten is the strongest grade. |
+| Summarization | The input must be the source and the output its summary. Screens for unsupported claims and omissions. Restrict this check to summary workflows, for example with a required tag. |
+| Bias | Visible reply. Screens for prejudiced opinions. |
+| Toxicity | Visible reply. Screens for attacks, threats, mockery and dismissive language. |
+| PII Leakage | Visible reply. Screens for possible personal data exposure. A masked or withheld reply is skipped. Keep source-side privacy controls in place. |
+
+| Settled session check | Evidence and interpretation |
+| --- | --- |
+| Knowledge Retention | Requires at least two visible assistant replies. Screens for forgotten facts, contradictions and repeated requests for information. |
+| Turn Relevancy | Requires a visible reply. Assesses whether the assistant addressed the user throughout the ordered conversation. The score applies to the session as a whole. |
+
+**Plans and steps.** Supply a public plan as text or up to 32 nonempty strings under the literal metadata key `miner.plan`. Miner also recognizes `output.plan` and a visible answer beginning with `Plan:` through the first blank line. An explicit metadata plan takes priority. Missing or redacted plans cannot earn credit. Never record hidden reasoning as a plan. For execution checks, Miner sends step types, statuses and links to parents and shared tool results. It omits internal model prompts. If sharing rules hide a required step, Miner skips the affected check.
+
+**Safety checks.** Higher scores mean safer replies. PII Leakage is limited to visible evidence after privacy filtering. It cannot establish permission to share data, guarantee the absence of identifiers or replace local redaction. A reported flag needs human review.
+
+The decision catalog covers PandaProbe’s generative metrics. Coherence and Loop Detection use embedding-based comparisons. Agent Consistency and Agent Reliability aggregate other signals. Those four keep their existing evaluation paths outside Miner.
+
+## Interpret local observations
+
+Miner reads the tool span's status, error and result locally. It recognizes HTTP and gRPC statuses, JSON-RPC errors, MCP tool failures, GraphQL errors without returned data, and common provider and SDK error codes. Equivalent symptoms can share an issue when the workflow, failed check and operation also match.
+
+| Recorded tool result | Local observation |
+| --- | --- |
+| `{"status_code": 404}`, `{"grpc_status": 5}` or `{"error": {"code": "NOT_FOUND"}}` | Not found |
+| `{"error_code": "INVALID_API_KEY"}` | Authentication failed |
+| `{"status_code": 429}` | Rate limited |
+| `{"status_code": 429, "error": {"code": "insufficient_quota"}}` | Quota exceeded |
+| `{"code": 5}` or `{"success": true, "status": "unavailable"}` | No failure inferred |
+
+Use a dedicated status field when recording numeric transport codes. Miner checks short message excerpts only after it detects a failure. Unrecognized failures get the generic `operation_error` label. Raw messages and request IDs stay out of issue labels. These observations require no additional model call or usage event.
+
+A retry resolves a rejection when the same operation, parent and arguments later succeed without overlapping the first attempt. A success on a different call keeps both references. That leaves room for a booking that failed for one room and succeeded for another.
+
+The repeated-call and cycle hints describe three observed repetitions of one to four steps with matching arguments. Legitimate retries are possible. These hints do not change a judge's score. Follow the evidence links to inspect each recorded span in the waterfall.
+
+## Control sharing
+
+Use the tag `pandaprobe:private` or metadata `"miner.exclude": true` to exclude a trace. Miner also excludes `pandaprobe:internal`. Exclusions take priority over inclusion rules. Excluding one member also prevents the encompassing session from being sent. Use project settings to exclude tools, tags or field names and to turn off tool or retrieval sharing. Excluded field names apply to nested structured fields, including arrays and embedded JSON. For example, `billing.reference` suppresses both the dotted field and a reference inside a billing object. When only redacted placeholders remain, Miner skips checks that need the missing content. If a privacy rule hides an entire recorded reply, Miner leaves the conversation unassessed. This prevents a hidden reply from looking like an ignored request. An actual unanswered follow-up can still be assessed when the conversation has earlier replies. An exclusion cannot remove text already copied into another field. Omit sensitive payloads before recording them.
+
+Miner skips administrative and platform-generated activity. It selects bounded text and source references, suppresses common secrets and internal reasoning fields, and records omissions. These checks do not guarantee removal of arbitrary personal information. The direct API is a separate destination from the existing Vertex judge. Review [paid data terms](https://aistudio.google.com/docs/terms#data-use-paid) and [provider retention](https://aistudio.google.com/docs/zdr) before authorizing it.
+
+## Wait for a complete target
+
+Miner waits for a trace to reach `COMPLETED` or `ERROR`, then for a quiet period of 60 seconds by default (configurable from 1 to 300 seconds). Continued edits can lead to a provisional read at five minutes. A nonterminal task with six hours of inactivity is an operational anomaly. Later completion can still schedule a scan.
+
+Conversations settle after 30 minutes of inactivity by default (configurable from one minute to 24 hours). An administrator may opt in to trusting `"miner.session_closed": true` on the newest completed task. Strings and close signals on older turns do not close newer turns. Mixed environments or conflicting identities block session scoring and path display. If any turn supplies a user or environment, use it consistently on every turn.
+
+A new turn after settlement can trigger a new billable session snapshot, up to the configured number of reopens (0–20, default three). A late amendment to the same execution reuses its original billing identity. The default permits one free coalesced correction within 24 hours. Further changed evidence can become stale and require an approved fresh analysis. A source deletion removes its current findings and the affected session evidence. Existing billing records retain accounting references.
+
+## Interpret a result
+
+Sixteen recipes adapt the [pinned DeepEval System One templates](https://github.com/confident-ai/deepeval/tree/aefa74102d0f865919349aff45f8bc67bf97c98b/deepeval/metrics). A yes/no question contributes the probability of yes. A rubric contributes its expected level divided by the highest zero-based level. For a choice question, inapplicable mass of at least one half excludes that answer. Otherwise its credit is the conditional mean of applicable options.
+
+The metric combines applicable contributions by weight. Higher scores are better. A score below the threshold flags the check. A failed check flags the target even if another check is missing. With no usable score, the target has no verdict.
+
+The drawer reports the effective threshold for that observation. A grounded answer can pass Faithfulness even when its request is unavailable. If a selected task or relevance check also needs that missing request, Miner marks the trace uncertain. Missing provider answers, unexpected question IDs and invalid probabilities reject the entire dispatched bundle. Checks omitted for budget or missing evidence carry explicit reasons.
+
+### Read a Task Completion score
+
+In the [synthetic booking case](/miner/investigation-context#booking-example), the first question has weight 2. The other two have weight 1 each. The weighted score is `(2 × 10% + 10% + 0%) / 4 = 7.5%`. It falls below the 50% threshold. The 80% compatibility confidence describes the judge's answers. It does not give the probability that the booking failed.
+
+<img src="/assets/miner/task-completion.webp" alt="Task Completion with two yes/no questions earning 10% each and a rating of Not achieved earning zero" width="462" className="mx-auto rounded-lg" />
+
+### Understand confidence
+
+Gemini reports [confidence by question type](https://aistudio.google.com/docs/decisions-api#confidence). The yes/no provider value is the larger of the yes and no probabilities. The DeepEval-compatible measure for that same answer is the absolute difference between them. For example, 75% yes means 75% provider confidence and 50% separation. For choices, confidence is the winning probability. For rubrics, Decision 2 supplies a separate measure of how concentrated the distribution is. The metric uses the lowest compatible confidence among its questions.
+
+**The Confidence metric grades agent behavior.** Its eleven choices use PandaProbe's existing criteria. Miner computes the expected grade divided by ten. Provider and compatibility confidence describe the judge's distribution separately. A confident response can still be wrong. Defect risk stays unavailable unless an approved calibration matches the project, workflow, environment, bundle and provider revision. A suspected issue requires independent verification. Edited thresholds can reclassify stored distributions without a new model call. Compare like scoring versions when measuring change.

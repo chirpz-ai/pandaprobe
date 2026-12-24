@@ -201,6 +201,8 @@ def test_usage_category_enum_members() -> None:
         UsageCategory.TRACES,
         UsageCategory.TRACE_EVALS,
         UsageCategory.SESSION_EVALS,
+        UsageCategory.DECISION_TRACE_EVALS,
+        UsageCategory.DECISION_SESSION_EVALS,
     ]
 
 

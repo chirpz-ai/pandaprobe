@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getTrace, deleteTrace } from "@/lib/api/traces";
 import { getTraceScoresByTraceId } from "@/lib/api/evaluations";
@@ -16,7 +16,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { useProjectPath, useProjectId } from "@/hooks/useNavigation";
+import { useOrgId, useProjectPath, useProjectId } from "@/hooks/useNavigation";
 import { extractErrorMessage } from "@/lib/api/client";
 
 export default function TraceDetailPage({
@@ -26,10 +26,12 @@ export default function TraceDetailPage({
 }) {
   const { traceId } = use(params);
   const router = useRouter();
+  const requestedSpan = useSearchParams().get("span");
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const projectPath = useProjectPath();
   const projectId = useProjectId() ?? "";
+  const expectedScope = { org: useOrgId(), project: projectId };
 
   useDocumentTitle("Trace Detail");
 
@@ -40,13 +42,16 @@ export default function TraceDetailPage({
   const hasPendingEval = useHasPendingEvalForTarget("trace", traceId);
 
   const traceQuery = useQuery({
-    queryKey: queryKeys.traces.detail(traceId),
-    queryFn: () => getTrace(traceId),
+    queryKey: queryKeys.traces.detail(projectId, traceId),
+    queryFn: ({ signal }) => getTrace(traceId, { expectedScope, signal }),
   });
 
   const scoresQuery = useQuery({
-    queryKey: [...queryKeys.traces.detail(traceId), "scores"],
-    queryFn: () => getTraceScoresByTraceId(traceId).catch(() => []),
+    queryKey: queryKeys.traces.scores(projectId, traceId),
+    queryFn: ({ signal }) =>
+      getTraceScoresByTraceId(traceId, { expectedScope, signal }).catch(
+        () => [],
+      ),
   });
 
   async function handleDelete() {
@@ -82,7 +87,11 @@ export default function TraceDetailPage({
         onDelete={() => setConfirmDelete(true)}
       />
 
-      <SpanWaterfall key={trace.trace_id} trace={trace} />
+      <SpanWaterfall
+        key={trace.trace_id + "/" + (requestedSpan ?? "")}
+        trace={trace}
+        initialSpanId={requestedSpan}
+      />
 
       <ScoresSidebar
         scores={scores}
@@ -90,17 +99,17 @@ export default function TraceDetailPage({
         onClose={() => setScoresOpen(false)}
         onScoreUpdated={() =>
           queryClient.invalidateQueries({
-            queryKey: [...queryKeys.traces.detail(traceId), "scores"],
+            queryKey: queryKeys.traces.scores(projectId, traceId),
           })
         }
         onScoreDeleted={() =>
           queryClient.invalidateQueries({
-            queryKey: [...queryKeys.traces.detail(traceId), "scores"],
+            queryKey: queryKeys.traces.scores(projectId, traceId),
           })
         }
         onRefresh={() =>
           queryClient.invalidateQueries({
-            queryKey: [...queryKeys.traces.detail(traceId), "scores"],
+            queryKey: queryKeys.traces.scores(projectId, traceId),
           })
         }
         isRefreshing={scoresQuery.isFetching}

@@ -300,7 +300,7 @@ async def ingest_trace(
     Rate limit: `100/min`
     """
     usage_svc = UsageService(redis_client, session)
-    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.TRACES)
+    await usage_svc.check_and_increment(ctx.organization.id, UsageCategory.TRACES, project_id=ctx.project.id)
     try:
         trace = Trace(
             trace_id=body.trace_id,
@@ -342,7 +342,7 @@ async def ingest_trace(
         )
         task_id = TraceService.enqueue_trace(trace)
     except Exception:
-        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.TRACES)
+        await usage_svc.rollback_increment(ctx.organization.id, UsageCategory.TRACES, project_id=ctx.project.id)
         raise
 
     AnalyticsService().trace_ingested(

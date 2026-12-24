@@ -1,4 +1,4 @@
-import { client } from "./client";
+import { client, type ProjectRequest } from "./client";
 import type {
   ProviderInfo,
   MetricSummary,
@@ -155,9 +155,11 @@ export async function listTraceScores(
 
 export async function getTraceScoresByTraceId(
   traceId: string,
+  request?: ProjectRequest,
 ): Promise<TraceScoreResponse[]> {
   const res = await client.get<TraceScoreResponse[]>(
     `/evaluations/trace-scores/${traceId}`,
+    request,
   );
   return res.data;
 }
@@ -308,9 +310,11 @@ export async function listSessionScores(
 
 export async function getSessionScoresBySessionId(
   sessionId: string,
+  request?: ProjectRequest,
 ): Promise<SessionScoreResponse[]> {
   const res = await client.get<SessionScoreResponse[]>(
     `/evaluations/session-scores/${sessionId}`,
+    request,
   );
   return res.data;
 }

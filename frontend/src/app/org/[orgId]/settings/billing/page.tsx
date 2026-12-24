@@ -1,5 +1,7 @@
 "use client";
 
+import { MinerSubtotal } from "@/components/features/miner/MinerSubtotal";
+
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useOrganization } from "@/components/providers/OrganizationProvider";
@@ -268,6 +270,13 @@ function UsageCard({ billing }: { billing: BillingResponse }) {
           </div>
         ))}
       </dl>
+      <MinerSubtotal
+        traces={billing.decision_trace_evals?.used}
+        sessions={billing.decision_session_evals?.used}
+        total={billing.miner_events}
+        projects={billing.projects}
+        pooledTotal={billing.total_events}
+      />
     </section>
   );
 }
@@ -387,7 +396,8 @@ function InvoicesTable({ invoices }: { invoices: UsageHistoryItem[] }) {
                   <th className="px-3 py-2 font-normal text-right">
                     Session Evals
                   </th>
-                  <th className="px-3 py-2 font-normal text-right">Billed</th>
+                  <th className="px-3 py-2 font-normal text-right">Miner</th>
+                  <th className="px-3 py-2 font-normal text-right">Status</th>
                   <th className="px-3 py-2 font-normal text-right">Invoice</th>
                 </tr>
               </thead>
@@ -413,9 +423,23 @@ function InvoicesTable({ invoices }: { invoices: UsageHistoryItem[] }) {
                     <td className="px-3 py-2 text-text text-right">
                       {formatNumber(inv.session_eval_count)}
                     </td>
+                    <td className="px-3 py-2 text-text text-right">
+                      {formatNumber(
+                        inv.miner_events ??
+                          (inv.decision_trace_eval_count ?? 0) +
+                            (inv.decision_session_eval_count ?? 0),
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-right">
-                      {inv.billed ? (
+                      {inv.billed && inv.stripe_invoice_id ? (
                         <Badge variant="success">Billed</Badge>
+                      ) : inv.billed ? (
+                        <Badge
+                          variant="default"
+                          title="This usage period is closed. No paid Stripe invoice is linked."
+                        >
+                          Closed
+                        </Badge>
                       ) : (
                         <Badge variant="default">Pending</Badge>
                       )}

@@ -4,6 +4,36 @@ import { SpanWaterfall } from "@/components/features/SpanWaterfall";
 import { makeTrace, makeSpan } from "../fixtures/trace";
 
 describe("Trace waterfall", () => {
+  it("opens a referenced span in the current trace and allows manual selection", async () => {
+    const user = userEvent.setup();
+    render(<SpanWaterfall trace={makeTrace()} initialSpanId="tool" />);
+    expect(
+      screen.getByRole("heading", { name: "Lookup order" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Span details" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: /ChatOpenAI LLM/ }));
+    expect(
+      screen.getByRole("heading", { name: "ChatOpenAI" }),
+    ).toBeInTheDocument();
+  });
+
+  it("reports a missing reference without selecting any other span", () => {
+    render(
+      <SpanWaterfall trace={makeTrace()} initialSpanId="another-project" />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "referenced span is unavailable",
+    );
+    expect(
+      screen.getByRole("heading", { name: "Support workflow" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Lookup order TOOL/ }),
+    ).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("positions bars by elapsed start and duration, keeping zero-duration markers", async () => {
     const user = userEvent.setup();
     const { container } = render(<SpanWaterfall trace={makeTrace()} />);

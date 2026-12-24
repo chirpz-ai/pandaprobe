@@ -17,8 +17,9 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Use the synchronous URL for Alembic (psycopg2 driver).
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL_SYNC)
+# ConfigParser treats '%' as interpolation. Preserve the escaped credentials
+# for the same SQLAlchemy URL parser used by the worker.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL_SYNC.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

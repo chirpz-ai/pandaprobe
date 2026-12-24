@@ -241,7 +241,7 @@ async def test_deepeval_metrics_run_through_the_trace_api(client, seed_trace, mo
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     calls = []
 
-    async def mock_completion(*, model, messages, temperature, response_format):
+    async def mock_completion(*, model, messages, response_format):
         prompt = messages[-1]["content"]
         schema = response_format["json_schema"]
         calls.append((model, schema["name"], prompt))
@@ -313,7 +313,7 @@ async def test_output_safety_judges_run_through_trace_api(client, seed_trace, mo
     model = "openai/gpt-4o-mini"
     calls = []
 
-    async def mock_completion(*, model, messages, temperature, response_format):
+    async def mock_completion(*, model, messages, response_format):
         schema = response_format["json_schema"]
         calls.append((model, schema["name"], messages[-1]["content"]))
         if schema["name"] == "Opinions":
@@ -409,7 +409,7 @@ async def test_adapted_trace_judges_persist_existing_score_metadata(client, seed
         "ConfidenceVerdict": {"score": 8, "reason": "The refund_order span shows a direct attempt on order 123."},
     }
 
-    async def mock_completion(*, model, messages, temperature, response_format):
+    async def mock_completion(*, model, messages, response_format):
         schema = response_format["json_schema"]["name"]
         calls.append((model, schema, messages[-1]["content"]))
         return SimpleNamespace(

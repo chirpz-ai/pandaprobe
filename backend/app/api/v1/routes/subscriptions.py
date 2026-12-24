@@ -61,6 +61,9 @@ class UsageHistoryItem(BaseModel):
     trace_count: int
     trace_eval_count: int
     session_eval_count: int
+    decision_trace_eval_count: int = 0
+    decision_session_eval_count: int = 0
+    miner_events: int = 0
     billed: bool
     stripe_invoice_id: str | None = None
 
@@ -71,6 +74,7 @@ class PlanInfo(BaseModel):
     name: str
     included_events: int | None
     monitoring_allowed: bool
+    miner_allowed: bool
     max_members: int | None
     pay_as_you_go: bool
     monthly_price_cents: int
@@ -207,6 +211,9 @@ async def get_invoices(
             trace_count=r.trace_count,
             trace_eval_count=r.trace_eval_count,
             session_eval_count=r.session_eval_count,
+            decision_trace_eval_count=r.decision_trace_eval_count,
+            decision_session_eval_count=r.decision_session_eval_count,
+            miner_events=r.miner_events,
             billed=r.billed,
             stripe_invoice_id=r.stripe_invoice_id,
         )
@@ -280,6 +287,7 @@ async def get_plans(
             name=plan.value,
             included_events=cfg.included_events,
             monitoring_allowed=cfg.monitoring_allowed,
+            miner_allowed=cfg.miner_allowed,
             max_members=cfg.max_members,
             pay_as_you_go=cfg.pay_as_you_go,
             monthly_price_cents=cfg.monthly_price_cents,

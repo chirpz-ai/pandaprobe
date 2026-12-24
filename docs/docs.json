@@ -190,6 +190,17 @@
               "evaluation/setup/run-eval-cli",
               "evaluation/setup/scheduling"
             ]
+          },
+          {
+            "group": "Miner",
+            "pages": [
+              "miner/get-started",
+              "miner/checks",
+              "miner/api",
+              "miner/investigation-context",
+              "miner/operations",
+              "miner/validation"
+            ]
           }
         ]
       },

@@ -4,6 +4,17 @@ import axios, {
 } from "axios";
 import { API_URL } from "@/lib/utils/constants";
 
+export type ProjectRequest = {
+  expectedScope: { org: string; project: string };
+  signal?: AbortSignal;
+};
+
+declare module "axios" {
+  interface AxiosRequestConfig {
+    expectedScope?: ProjectRequest["expectedScope"];
+  }
+}
+
 let getToken: (() => Promise<string | null>) | null = null;
 let forceRefreshToken: (() => Promise<string | null>) | null = null;
 let getOrgId: (() => string | null) | null = null;
@@ -32,6 +43,16 @@ const client: AxiosInstance = axios.create({
   },
 });
 
+function requireCurrentScope(config?: InternalAxiosRequestConfig) {
+  const scope = config?.expectedScope;
+  if (
+    scope &&
+    (scope.org !== getOrgId?.() || scope.project !== getProjectId?.())
+  ) {
+    throw new axios.CanceledError("Project changed");
+  }
+}
+
 client.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   if (getToken) {
     const token = await getToken();
@@ -40,6 +61,9 @@ client.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
     }
   }
 
+  // Recheck after asynchronous token retrieval, including on a 401 replay.
+  // A request prepared on the previous project must never run under a new one.
+  requireCurrentScope(config);
   if (getOrgId) {
     const orgId = getOrgId();
     if (orgId) {
@@ -60,9 +84,13 @@ client.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
 let refreshPromise: Promise<string | null> | null = null;
 
 client.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    requireCurrentScope(response.config);
+    return response;
+  },
   async (error) => {
     const original = error.config;
+    requireCurrentScope(original);
     if (
       error.response?.status === 401 &&
       !original._retry &&

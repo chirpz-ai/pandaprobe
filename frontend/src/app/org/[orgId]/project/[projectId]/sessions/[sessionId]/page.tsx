@@ -17,7 +17,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { useToast } from "@/components/providers/ToastProvider";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { useProjectPath, useProjectId } from "@/hooks/useNavigation";
+import { useOrgId, useProjectPath, useProjectId } from "@/hooks/useNavigation";
 import { extractErrorMessage } from "@/lib/api/client";
 import { useUrlState } from "@/hooks/useUrlState";
 
@@ -37,6 +37,7 @@ export default function SessionDetailPage({
   const { toast } = useToast();
   const projectPath = useProjectPath();
   const projectId = useProjectId() ?? "";
+  const expectedScope = { org: useOrgId(), project: projectId };
 
   useDocumentTitle("Session Detail");
 
@@ -52,16 +53,24 @@ export default function SessionDetailPage({
     isPending,
     error,
   } = useQuery({
-    queryKey: [...queryKeys.sessions.detail(sessionPathId), { limit, offset }],
-    queryFn: () => getSession(sessionPathId, { limit, offset }),
+    queryKey: [
+      ...queryKeys.sessions.detail(projectId, sessionPathId),
+      { limit, offset },
+    ],
+    queryFn: ({ signal }) =>
+      getSession(sessionPathId, { limit, offset }, { expectedScope, signal }),
   });
 
   const sessionId = session?.session_id ?? sessionPathId;
   const hasPendingEval = useHasPendingEvalForTarget("session", sessionId);
 
   const scoresQuery = useQuery({
-    queryKey: [...queryKeys.sessions.detail(sessionId), "scores"],
-    queryFn: () => getSessionScoresBySessionId(sessionPathId).catch(() => []),
+    queryKey: queryKeys.sessions.scores(projectId, sessionId),
+    queryFn: ({ signal }) =>
+      getSessionScoresBySessionId(sessionPathId, {
+        expectedScope,
+        signal,
+      }).catch(() => []),
     enabled: !!session,
   });
 
@@ -140,12 +149,12 @@ export default function SessionDetailPage({
         onClose={() => setScoresOpen(false)}
         onScoreDeleted={() =>
           queryClient.invalidateQueries({
-            queryKey: [...queryKeys.sessions.detail(sessionId), "scores"],
+            queryKey: queryKeys.sessions.scores(projectId, sessionId),
           })
         }
         onRefresh={() =>
           queryClient.invalidateQueries({
-            queryKey: [...queryKeys.sessions.detail(sessionId), "scores"],
+            queryKey: queryKeys.sessions.scores(projectId, sessionId),
           })
         }
         isRefreshing={scoresQuery.isFetching}

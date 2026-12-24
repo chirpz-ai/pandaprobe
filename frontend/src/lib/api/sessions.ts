@@ -1,4 +1,4 @@
-import { client } from "./client";
+import { client, type ProjectRequest } from "./client";
 import type {
   SessionSummary,
   SessionDetail,
@@ -60,8 +60,10 @@ export async function getSessionHeatmap(
 export async function getSession(
   sessionId: string,
   params?: { limit?: number; offset?: number },
+  request?: ProjectRequest,
 ): Promise<SessionDetail> {
   const res = await client.get<SessionDetail>(`/sessions/${sessionId}`, {
+    ...request,
     params,
   });
   return res.data;

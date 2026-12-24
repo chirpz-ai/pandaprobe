@@ -43,12 +43,14 @@ Edit each `.env.development` file with any required credentials.
 The fastest way to get everything running with hot reload:
 
 ```bash
-make up         # Build & start all services (API, worker, frontend, PostgreSQL, Redis)
+make up         # Start API, Celery, Beat, Miner, dashboard, PostgreSQL and Redis
 make down       # Stop all services
 make restart    # Restart all services
 ```
 
 `make up` refreshes the frontend's `node:24-alpine` base image before building, so rebuilds pick up newly published Node 24 updates. `make restart` only restarts the existing containers.
+
+The Miner container starts automatically. Scans begin only after an eligible project opts in and its worker is configured. See [local Miner setup](docs/miner/operations.mdx) for activation, permissions and the separate Development organization.
 
 Once running, open:
 
@@ -60,7 +62,8 @@ Once running, open:
 ```bash
 make logs            # Tail all service logs
 make logs-app        # Tail backend logs only
-make logs-worker     # Tail worker logs only
+make logs-worker     # Tail Celery worker logs only
+make logs-miner      # Tail Miner worker logs only
 make logs-beat       # Tail beat scheduler logs only
 make logs-frontend   # Tail frontend logs only
 make ps              # Show running containers

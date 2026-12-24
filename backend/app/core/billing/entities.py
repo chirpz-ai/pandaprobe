@@ -6,14 +6,21 @@ subscriptions, usage records, and plan configuration.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel, Field, computed_field
 
 from app.registry.constants import SubscriptionPlan, SubscriptionStatus
 
-USAGE_COUNTERS = {"traces": "trace_count", "trace_evals": "trace_eval_count", "session_evals": "session_eval_count"}
+USAGE_COUNTERS = {
+    "traces": "trace_count",
+    "trace_evals": "trace_eval_count",
+    "session_evals": "session_eval_count",
+    "decision_trace_evals": "decision_trace_eval_count",
+    "decision_session_evals": "decision_session_eval_count",
+}
+DECISION_KEYS = ("decision_trace_evals", "decision_session_evals")
 
 
 class Subscription(BaseModel):
@@ -42,9 +49,13 @@ class UsageRecord(BaseModel):
     trace_count: int = 0
     trace_eval_count: int = 0
     session_eval_count: int = 0
+    decision_trace_eval_count: int = 0
+    decision_session_eval_count: int = 0
     reported_trace_count: int = 0
     reported_trace_eval_count: int = 0
     reported_session_eval_count: int = 0
+    reported_decision_trace_eval_count: int = 0
+    reported_decision_session_eval_count: int = 0
     billed: bool = False
     stripe_invoice_id: str | None = None
     created_at: datetime
@@ -61,10 +72,17 @@ class UsageRecord(BaseModel):
         return {category: getattr(self, f"reported_{counter}") for category, counter in USAGE_COUNTERS.items()}
 
 
+class UsageHistoryRecord(UsageRecord):
+    """A billing snapshot with the source-specific subset of its decision counts."""
+
+    miner_events: int
+
+
 class PlanConfig(BaseModel):
     """Static configuration for a subscription plan tier."""
 
     included_events: int | None = Field(ge=0, description="Shared event allowance per period, or unlimited")
+    miner_allowed: bool = False
     monitoring_allowed: bool = Field(description="Whether monitor creation is permitted")
     max_members: int | None = Field(description="Max org members; None = unlimited")
     pay_as_you_go: bool = Field(description="Whether overages are billed rather than blocked")
@@ -82,6 +100,8 @@ class BillingReport(BaseModel):
     snapshot_trace_count: int
     snapshot_trace_eval_count: int
     snapshot_session_eval_count: int
+    snapshot_decision_trace_eval_count: int = 0
+    snapshot_decision_session_eval_count: int = 0
     pricing: dict[str, Any]
     requests: dict[str, Any]
     attempted_at: dict[str, str]
@@ -93,8 +113,15 @@ class BillingReport(BaseModel):
 
     @property
     def snapshot_counts(self) -> dict[str, int]:
-        """Return the three counters recorded together for this report."""
+        """Return the counters recorded together for this report."""
         return {category: getattr(self, f"snapshot_{counter}") for category, counter in USAGE_COUNTERS.items()}
+
+
+class MinerBreakdown(BaseModel):
+    """Completed Miner scans already included in the shared decision counters."""
+
+    traces: int = 0
+    sessions: int = 0
 
 
 class UsageSummary(BaseModel):
@@ -107,13 +134,22 @@ class UsageSummary(BaseModel):
     traces: int = 0
     trace_evals: int = 0
     session_evals: int = 0
+    decision_trace_evals: int = 0
+    decision_session_evals: int = 0
     limits: PlanConfig
+    miner: MinerBreakdown = Field(default_factory=MinerBreakdown)
+
+    @computed_field
+    @property
+    def miner_events(self) -> int:
+        """Return the Miner subtotal without changing the shared allowance."""
+        return self.miner.traces + self.miner.sessions
 
     @computed_field
     @property
     def total_events(self) -> int:
-        """Count the three billable event types across the organization."""
-        return self.traces + self.trace_evals + self.session_evals
+        """Count all billable event types across the organization."""
+        return sum(getattr(self, key) for key in USAGE_COUNTERS)
 
     @computed_field
     @property
@@ -129,6 +165,19 @@ class CategoryUsage(BaseModel):
     used: int
 
 
+class ProjectUsage(TypedDict):
+    """The contribution of one project to a shared period. Miner is a subtotal."""
+
+    project_id: str
+    name: str
+    traces: int
+    trace_evals: int
+    session_evals: int
+    decision_trace_evals: int
+    decision_session_evals: int
+    miner_events: int
+
+
 class BillingResponse(BaseModel):
     """Current-period billing overview with cost projections."""
 
@@ -141,6 +190,10 @@ class BillingResponse(BaseModel):
     traces: CategoryUsage
     trace_evals: CategoryUsage
     session_evals: CategoryUsage
+    decision_trace_evals: CategoryUsage
+    decision_session_evals: CategoryUsage
+    miner_events: int = 0
+    projects: list[ProjectUsage] = Field(default_factory=list)
     total_events: int
     included_events: int | None
     remaining_events: int | None
@@ -164,3 +217,5 @@ class OverageDetail(BaseModel):
     snapshot_trace_count: int = 0
     snapshot_trace_eval_count: int = 0
     snapshot_session_eval_count: int = 0
+    snapshot_decision_trace_eval_count: int = 0
+    snapshot_decision_session_eval_count: int = 0

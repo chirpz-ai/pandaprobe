@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "./AuthProvider";
@@ -24,7 +24,8 @@ export function ApiConfigProvider({ children }: { children: ReactNode }) {
     prevUidRef.current = uid;
   }, [uid, queryClient]);
 
-  useEffect(() => {
+  // Set the route headers before mounted project queries subscribe in effects.
+  useLayoutEffect(() => {
     configureAuth({
       getToken: async () => {
         if (!authEnabled) return null;

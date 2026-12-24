@@ -152,6 +152,8 @@ export const UsageCategory = {
   traces: "traces",
   trace_evals: "trace_evals",
   session_evals: "session_evals",
+  decision_trace_evals: "decision_trace_evals",
+  decision_session_evals: "decision_session_evals",
 } as const;
 export type UsageCategory = (typeof UsageCategory)[keyof typeof UsageCategory];
 

@@ -2,7 +2,7 @@
 
 With ``nest_asyncio`` and Celery eager mode, ``POST /traces`` runs the
 full pipeline: FastAPI handler -> ``TraceService.enqueue_trace`` ->
-``process_trace`` Celery task -> ``_persist_trace`` -> PostgreSQL commit.
+``process_trace`` Celery task -> ``persist_trace`` -> PostgreSQL commit.
 The trace is then retrievable via ``GET /traces/{trace_id}``.
 """
 

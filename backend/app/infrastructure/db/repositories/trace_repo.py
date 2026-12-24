@@ -4,19 +4,20 @@ Translates between ORM models and pure domain entities for traces
 and their child spans.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, cast, delete, func, select, text, update
-from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy import Row, bindparam, cast, func, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.types import Float, Integer, String
 
 from app.core.traces.entities import Span, Trace
 from app.infrastructure.db.models import SpanModel, TraceModel
+from app.infrastructure.db.repositories.miner_capture_repo import capture, erase, with_capture
+from app.registry.exceptions import ConflictError
 from app.registry.constants import (
     AnalyticsGranularity,
     SessionSortBy,
@@ -37,6 +38,72 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# A constant, typed statement keeps the hot path eligible for SQLAlchemy's
+# compilation cache. The RETURNING subquery reads the pre-write snapshot even
+# in session-only mode. A project without a policy needs no second round trip.
+_UPSERT_TRACE = """
+    INSERT INTO traces AS t (trace_id, project_id, name, status, input, output, metadata, started_at, ended_at,
+                             session_id, user_id, tags, environment, release, created_at)
+    SELECT :trace_id, :project_id, :name, :status, :input, :output, :metadata, :started_at, :ended_at,
+           :session_id, :user_id, :tags, :environment, :release, :created_at
+    -- INSERT ON CONFLICT can become a fresh insert after a concurrent
+    -- delete, even though this statement cannot yet see its tombstone.
+    -- If a visible predecessor disappears, take the fresh-snapshot retry.
+    WHERE NOT EXISTS (
+        SELECT 1 FROM traces seen
+        WHERE seen.trace_id=:trace_id AND seen.project_id=:project_id
+          AND NOT EXISTS (
+              SELECT 1 FROM traces locked
+              WHERE locked.trace_id=seen.trace_id AND locked.project_id=seen.project_id
+              FOR NO KEY UPDATE
+          )
+    )
+    ON CONFLICT (trace_id) DO UPDATE SET
+        name = excluded.name, status = excluded.status,
+        input = coalesce(excluded.input, t.input), output = coalesce(excluded.output, t.output),
+        metadata = t.metadata || excluded.metadata, started_at = excluded.started_at,
+        ended_at = coalesce(excluded.ended_at, t.ended_at), session_id = coalesce(excluded.session_id, t.session_id),
+        user_id = coalesce(excluded.user_id, t.user_id),
+        tags = ARRAY(SELECT DISTINCT tag FROM unnest(t.tags || excluded.tags) AS tag),
+        environment = coalesce(excluded.environment, t.environment), release = coalesce(excluded.release, t.release)
+    WHERE t.project_id = excluded.project_id AND t.xmin = (
+        SELECT old.xmin FROM traces old WHERE old.trace_id=t.trace_id AND old.project_id=t.project_id
+    )
+    RETURNING t.trace_id, t.project_id, t.started_at, t.environment, t.release, t.name, t.session_id, t.status,
+              t.created_at, t.tags, t.metadata,
+        CASE WHEN :session_id IS NOT NULL THEN
+            (SELECT old.session_id FROM traces old WHERE old.trace_id = t.trace_id AND old.project_id = t.project_id)
+        END AS prior_session
+"""
+_TRACE_BINDINGS = tuple(
+    bindparam(column.name, type_=JSONB(none_as_null=True) if column.name in {"input", "output"} else column.type)
+    for column in TraceModel.__table__.c
+)
+_STORE_TRACE = with_capture(_UPSERT_TRACE).bindparams(*_TRACE_BINDINGS)
+
+
+# jsonb_populate_recordset uses the destination types for UUIDs, UTC times
+# and nullable JSON. Explicit column lists keep future defaults intact.
+_STORE_SPANS = text("""
+    INSERT INTO spans AS s (span_id, trace_id, parent_span_id, name, kind, status, input, output, model, token_usage,
+                            metadata, started_at, ended_at, error, completion_start_time, model_parameters, cost)
+    SELECT span_id, trace_id, parent_span_id, name, kind, status, input, output, model, token_usage,
+           metadata, started_at, ended_at, error, completion_start_time, model_parameters, cost
+    FROM jsonb_populate_recordset(null::spans, :batch)
+    ORDER BY span_id
+    ON CONFLICT (span_id) DO UPDATE SET
+        name = excluded.name, kind = excluded.kind, status = excluded.status,
+        input = coalesce(excluded.input, s.input), output = coalesce(excluded.output, s.output),
+        model = coalesce(excluded.model, s.model), token_usage = coalesce(excluded.token_usage, s.token_usage),
+        metadata = s.metadata || excluded.metadata, started_at = excluded.started_at,
+        ended_at = coalesce(excluded.ended_at, s.ended_at), error = coalesce(excluded.error, s.error),
+        completion_start_time = coalesce(excluded.completion_start_time, s.completion_start_time),
+        model_parameters = coalesce(excluded.model_parameters, s.model_parameters), cost = coalesce(excluded.cost, s.cost)
+    WHERE s.trace_id = excluded.trace_id
+    RETURNING s.span_id
+""").bindparams(bindparam("batch", type_=JSONB))
+
+
 class TraceRepository:
     """Concrete trace repository backed by PostgreSQL + SQLAlchemy."""
 
@@ -53,7 +120,6 @@ class TraceRepository:
         - ``metadata`` is shallow-merged (existing || incoming).
         - ``tags`` are union-merged (array of distinct values).
         """
-        t = TraceModel.__table__
         vals: dict[str, Any] = dict(
             trace_id=trace.trace_id,
             project_id=trace.project_id,
@@ -71,89 +137,37 @@ class TraceRepository:
             release=trace.release,
         )
 
-        stmt = pg_insert(t).values(**vals)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["trace_id"],
-            set_=dict(
-                name=stmt.excluded.name,
-                status=stmt.excluded.status,
-                input=func.coalesce(stmt.excluded.input, t.c.input),
-                output=func.coalesce(stmt.excluded.output, t.c.output),
-                metadata=func.coalesce(t.c.metadata, text("'{}'::jsonb")).op("||")(
-                    func.coalesce(stmt.excluded.metadata, text("'{}'::jsonb"))
-                ),
-                started_at=stmt.excluded.started_at,
-                ended_at=func.coalesce(stmt.excluded.ended_at, t.c.ended_at),
-                session_id=func.coalesce(stmt.excluded.session_id, t.c.session_id),
-                user_id=func.coalesce(stmt.excluded.user_id, t.c.user_id),
-                tags=func.coalesce(
-                    cast(
-                        select(func.array_agg(func.distinct(text("unnest_val"))))
-                        .select_from(func.unnest(t.c.tags + stmt.excluded.tags).alias("unnest_val"))
-                        .correlate(t)
-                        .scalar_subquery(),
-                        PG_ARRAY(String),
-                    ),
-                    stmt.excluded.tags,
-                ),
-                environment=func.coalesce(stmt.excluded.environment, t.c.environment),
-                release=func.coalesce(stmt.excluded.release, t.c.release),
-            ),
-        )
-        await self._session.execute(stmt)
-
-        for span in trace.spans:
-            await self._upsert_span(span)
-
+        # A changed or deleted predecessor needs a new READ COMMITTED
+        # snapshot for prior membership, source hour and deletion markers.
+        # An ownership conflict still matches neither statement.
+        vals.update(project=trace.project_id, created_at=datetime.now(UTC))
+        matched = (await self._session.execute(_STORE_TRACE, vals)).first()
+        if matched is None:
+            matched = (await self._session.execute(_STORE_TRACE, vals)).first()
+        if matched is None:
+            raise ConflictError("Trace identifier unavailable in this project.")
+        await self._upsert_spans(trace.spans, trace.trace_id)
         await self._session.flush()
         return trace
 
-    async def _upsert_span(self, span: Span) -> None:
-        """Insert or merge a single span using ON CONFLICT."""
-        s = SpanModel.__table__
-        vals: dict[str, Any] = dict(
-            span_id=span.span_id,
-            trace_id=span.trace_id,
-            parent_span_id=span.parent_span_id,
-            name=span.name,
-            kind=span.kind.value,
-            status=span.status.value,
-            input=span.input,
-            output=span.output,
-            model=span.model,
-            token_usage=span.token_usage,
-            metadata=span.metadata,
-            started_at=span.started_at,
-            ended_at=span.ended_at,
-            error=span.error,
-            completion_start_time=span.completion_start_time,
-            model_parameters=span.model_parameters,
-            cost=span.cost,
-        )
+    async def _upsert_spans(self, spans: list[Span], trace_id: UUID) -> None:
+        """Use one INSERT RETURNING to verify every owner in bounded batches.
 
-        stmt = pg_insert(s).values(**vals)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["span_id"],
-            set_=dict(
-                name=stmt.excluded.name,
-                kind=stmt.excluded.kind,
-                status=stmt.excluded.status,
-                input=func.coalesce(stmt.excluded.input, s.c.input),
-                output=func.coalesce(stmt.excluded.output, s.c.output),
-                model=func.coalesce(stmt.excluded.model, s.c.model),
-                token_usage=func.coalesce(stmt.excluded.token_usage, s.c.token_usage),
-                metadata=func.coalesce(s.c.metadata, text("'{}'::jsonb")).op("||")(
-                    func.coalesce(stmt.excluded.metadata, text("'{}'::jsonb"))
-                ),
-                started_at=stmt.excluded.started_at,
-                ended_at=func.coalesce(stmt.excluded.ended_at, s.c.ended_at),
-                error=func.coalesce(stmt.excluded.error, s.c.error),
-                completion_start_time=func.coalesce(stmt.excluded.completion_start_time, s.c.completion_start_time),
-                model_parameters=func.coalesce(stmt.excluded.model_parameters, s.c.model_parameters),
-                cost=func.coalesce(stmt.excluded.cost, s.c.cost),
-            ),
-        )
-        await self._session.execute(stmt)
+        PostgreSQL cannot update the same row twice in one INSERT. A duplicate
+        starts a new batch, preserving ordered partial updates from streaming SDKs.
+        """
+        if not spans:
+            return
+        if any(span.trace_id != trace_id for span in spans):
+            raise ConflictError("Invalid span owner.")
+        batch: dict[UUID, dict] = {}
+        for index, span in enumerate(spans):
+            batch[span.span_id] = span.model_dump(mode="json")
+            if len(batch) >= 512 or index == len(spans) - 1 or spans[index + 1].span_id in batch:
+                accepted = (await self._session.scalars(_STORE_SPANS, {"batch": list(batch.values())})).all()
+                if len(accepted) != len(batch):
+                    raise ConflictError("Span identifier unavailable in this trace.")
+                batch.clear()
 
     # -- Update -----------------------------------------------------------
 
@@ -170,15 +184,21 @@ class TraceRepository:
         payloads.  Callers must map the row with ``include_spans=False``, since the
         relationship cannot lazy-load on an async session.
         """
-        stmt = select(TraceModel).where(
-            TraceModel.trace_id == trace_id,
-            TraceModel.project_id == project_id,
+        stmt = (
+            select(TraceModel)
+            .where(
+                TraceModel.trace_id == trace_id,
+                TraceModel.project_id == project_id,
+            )
+            .with_for_update()
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
-
+        previous = row.session_id
         for key, value in fields.items():
+            if key in ("trace_id", "project_id", "created_at"):
+                raise ConflictError("Trace identity is immutable.")
             if value is None and key in _TRACE_NOT_NULL:
                 continue
             if key == "metadata":
@@ -190,6 +210,7 @@ class TraceRepository:
                 setattr(row, key, value)
 
         await self._session.flush()
+        await capture(self._session, project_id, [trace_id], previous)
         return row
 
     async def update_span(
@@ -208,12 +229,15 @@ class TraceRepository:
                 SpanModel.trace_id == trace_id,
                 TraceModel.project_id == project_id,
             )
+            .with_for_update()
         )
         row = (await self._session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
 
         for key, value in fields.items():
+            if key in ("span_id", "trace_id"):
+                raise ConflictError("Span identity is immutable.")
             if value is None and key in _SPAN_NOT_NULL:
                 continue
             if key == "metadata":
@@ -227,6 +251,7 @@ class TraceRepository:
                 setattr(row, key, value)
 
         await self._session.flush()
+        await capture(self._session, project_id, [trace_id])
         return row
 
     # -- Span ingestion ---------------------------------------------------
@@ -240,18 +265,20 @@ class TraceRepository:
         """Bulk-upsert spans onto an existing trace.  Returns False if trace not found."""
         exists = (
             await self._session.execute(
-                select(TraceModel.trace_id).where(
+                select(TraceModel.trace_id)
+                .where(
                     TraceModel.trace_id == trace_id,
                     TraceModel.project_id == project_id,
                 )
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if exists is None:
             return False
 
-        for span in spans:
-            await self._upsert_span(span)
+        await self._upsert_spans(spans, trace_id)
         await self._session.flush()
+        await capture(self._session, project_id, [trace_id])
         return True
 
     # -- Read ------------------------------------------------------------------
@@ -330,13 +357,7 @@ class TraceRepository:
 
     async def delete_trace(self, trace_id: UUID, project_id: UUID) -> bool:
         """Hard-delete a trace (CASCADE removes spans).  Returns False if not found."""
-        result = await self._session.execute(
-            delete(TraceModel).where(
-                TraceModel.trace_id == trace_id,
-                TraceModel.project_id == project_id,
-            )
-        )
-        return result.rowcount > 0  # type: ignore[union-attr]
+        return bool(await self.batch_delete_traces(project_id, [trace_id]))
 
     # -- Batch ops --------------------------------------------------------
 
@@ -346,13 +367,7 @@ class TraceRepository:
         trace_ids: list[UUID],
     ) -> int:
         """Delete multiple traces.  Returns the number of rows removed."""
-        result = await self._session.execute(
-            delete(TraceModel).where(
-                TraceModel.project_id == project_id,
-                TraceModel.trace_id.in_(trace_ids),
-            )
-        )
-        return result.rowcount  # type: ignore[union-attr]
+        return await erase(self._session, project_id, traces=trace_ids)
 
     async def batch_update_tags(
         self,
@@ -386,9 +401,14 @@ class TraceRepository:
             )
 
         result = await self._session.execute(
-            update(t).where(t.c.project_id == project_id, t.c.trace_id.in_(trace_ids)).values(tags=expr)
+            update(t)
+            .where(t.c.project_id == project_id, t.c.trace_id.in_(trace_ids))
+            .values(tags=expr)
+            .returning(t.c.trace_id)
         )
-        return result.rowcount  # type: ignore[union-attr]
+        changed = list(result.scalars())
+        await capture(self._session, project_id, changed)
+        return len(changed)
 
     # -- Session aggregation ---------------------------------------------------
 
@@ -649,13 +669,7 @@ class TraceRepository:
 
     async def delete_session(self, project_id: UUID, session_id: str) -> int:
         """Delete all traces (CASCADE removes spans) for a session.  Returns count."""
-        result = await self._session.execute(
-            delete(TraceModel).where(
-                TraceModel.project_id == project_id,
-                TraceModel.session_id == session_id,
-            )
-        )
-        return result.rowcount  # type: ignore[union-attr]
+        return await erase(self._session, project_id, session=session_id)
 
     async def get_session_analytics(
         self,

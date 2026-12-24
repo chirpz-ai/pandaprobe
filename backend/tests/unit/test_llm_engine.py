@@ -27,6 +27,7 @@ def test_resolve_model_string_adds_prefix() -> None:
     assert resolve_model_string("gpt-4o-mini") == "openai/gpt-4o-mini"
     assert resolve_model_string("claude-3-5-sonnet-20241022") == "anthropic/claude-3-5-sonnet-20241022"
     assert resolve_model_string("gemini-2.5-flash") == "gemini/gemini-2.5-flash"
+    assert resolve_model_string("gemini-decision-2") == "gemini/gemini-decision-2"
 
 
 def test_resolve_model_string_keeps_existing_prefix() -> None:
@@ -38,6 +39,7 @@ def test_provider_key_from_model() -> None:
     assert provider_key_from_model("openai/gpt-4o") == "openai"
     assert provider_key_from_model("anthropic/claude-3-haiku") == "anthropic"
     assert provider_key_from_model("gemini/gemini-pro") == "google_genai"
+    assert provider_key_from_model("gemini/gemini-decision-2") == "google_genai"
     assert provider_key_from_model("vertex_ai/gemini-pro") == "vertex_ai"
 
 
@@ -106,7 +108,7 @@ async def test_new_gemini_judges_use_litellm_structured_output(model, monkeypatc
         )
 
     monkeypatch.setattr(AsyncHTTPHandler, "post", post)
-    verdict = await LLMEngine()._call(model, "Evaluate this answer.", Verdict, 1.0)
+    verdict = await LLMEngine()._call(model, "Evaluate this answer.", Verdict)
     assert verdict.score == 0.9
     assert len(requests) == 1  # No unstructured fallback needed.
     url, body = requests[0]
@@ -116,6 +118,7 @@ async def test_new_gemini_judges_use_litellm_structured_output(model, monkeypatc
         assert parsed_url.scheme == "https"
         assert parsed_url.host == "aiplatform.googleapis.com"
         assert "/locations/global/" in url
+    assert {"temperature", "top_p", "topP", "top_k", "topK"}.isdisjoint(body["generationConfig"])
     assert body["generationConfig"]["response_mime_type"] == "application/json"
     assert "score" in body["generationConfig"]["response_json_schema"]["properties"]
 
@@ -184,14 +187,38 @@ async def test_optional_judges_use_supported_litellm_requests(model, monkeypatch
         return httpx.Response(200, request=request, json=payload)
 
     monkeypatch.setattr(httpx.AsyncClient, "send", send)
-    verdict = await LLMEngine()._call(resolved, "Evaluate this answer.", Verdict, 1.0)
+    verdict = await LLMEngine()._call(resolved, "Evaluate this answer.", Verdict)
     assert verdict.score == 0.9
     assert len(requests) == 1
     request, body = requests[0]
     assert body["model"] == model
+    assert {"temperature", "top_p", "top_k"}.isdisjoint(body)
     if model.startswith("gpt-"):
         assert request.url.host == "api.openai.com"
         assert "score" in body["response_format"]["json_schema"]["schema"]["properties"]
     else:
         assert request.url.host == "api.anthropic.com"
         assert "score" in body["output_format"]["schema"]["properties"]
+
+
+async def test_judge_and_json_fallback_use_provider_sampling_defaults(monkeypatch) -> None:
+    """The fallback should only remove the structured response format."""
+    import litellm
+
+    from app.infrastructure.llm.engine import LLMEngine
+    from app.registry.settings import settings
+
+    class Verdict(BaseModel):
+        score: float
+
+    monkeypatch.setattr(LLMEngine, "_sync_credentials", lambda self: None)
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
+    response = litellm.ModelResponse(choices=[{"message": {"role": "assistant", "content": '{"score": 0.9}'}}])
+    completion = AsyncMock(side_effect=[ValueError("json_schema unsupported"), response])
+    monkeypatch.setattr(litellm, "acompletion", completion)
+
+    verdict = await LLMEngine().generate_structured("Evaluate this answer.", Verdict, model="gpt-4o-mini")
+    assert verdict.score == 0.9
+    structured, fallback = (call.kwargs for call in completion.await_args_list)
+    assert set(structured) == {"model", "messages", "response_format"}
+    assert fallback == {"model": structured["model"], "messages": structured["messages"]}

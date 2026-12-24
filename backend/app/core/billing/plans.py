@@ -20,6 +20,7 @@ PLAN_LIMITS: dict[SubscriptionPlan, PlanConfig] = {
     SubscriptionPlan.STARTUP: PlanConfig(
         included_events=100_000,
         monitoring_allowed=True,
+        miner_allowed=True,
         max_members=10,
         pay_as_you_go=True,
         monthly_price_cents=29_900,
@@ -27,6 +28,7 @@ PLAN_LIMITS: dict[SubscriptionPlan, PlanConfig] = {
     SubscriptionPlan.ENTERPRISE: PlanConfig(
         included_events=None,
         monitoring_allowed=True,
+        miner_allowed=True,
         max_members=None,
         pay_as_you_go=False,
         monthly_price_cents=0,
@@ -34,6 +36,7 @@ PLAN_LIMITS: dict[SubscriptionPlan, PlanConfig] = {
     SubscriptionPlan.DEVELOPMENT: PlanConfig(
         included_events=None,
         monitoring_allowed=True,
+        miner_allowed=True,
         max_members=1,
         pay_as_you_go=False,
         monthly_price_cents=0,
@@ -62,7 +65,7 @@ def overage_by_item(counts: dict[str, int], pricing: dict[str, Any]) -> dict[str
     if "included_events" in pricing:
         included = pricing["included_events"]
         return {"events": 0 if included is None else max(0, sum(counts.values()) - included)}
-    return {category: max(0, count - pricing[category]) for category, count in counts.items()}
+    return {category: max(0, count - pricing[category]) for category, count in counts.items() if category in pricing}
 
 
 def usd_cents(amount: Decimal) -> int:
