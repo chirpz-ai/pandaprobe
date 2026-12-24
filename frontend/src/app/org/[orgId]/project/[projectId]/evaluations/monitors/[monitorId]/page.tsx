@@ -258,13 +258,17 @@ export default function MonitorDetailPage() {
   return (
     <div className="flex flex-col h-[calc(100vh-96px)] animate-fade-in">
       <div className="flex-shrink-0 pb-3">
-        <Link
-          href={monitorsListHref}
-          className="inline-flex items-center gap-1 text-caption font-mono text-text-muted hover:text-text transition-colors mb-2"
+        <Button
+          variant="back"
+          size="sm"
+          className="mb-2 gap-1 px-2 text-caption"
+          asChild
         >
-          <ArrowLeft className="h-3 w-3" />
-          Back to monitors
-        </Link>
+          <Link href={monitorsListHref}>
+            <ArrowLeft className="h-3 w-3" />
+            Back to monitors
+          </Link>
+        </Button>
 
         <div className="border border-border bg-surface">
           <div className="px-4 py-3 border-b border-divider flex items-start justify-between gap-3">
