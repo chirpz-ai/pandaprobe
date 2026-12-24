@@ -12,6 +12,7 @@ from app.infrastructure.db.repositories.miner_issues_repo import IssueRepository
 from app.infrastructure.db.repositories.miner_maintenance_repo import repair_rollups
 from app.infrastructure.db.repositories.miner_views_repo import MinerViews
 from app.infrastructure.db.repositories.trace_repo import TraceRepository
+from app.registry.settings import settings
 from .test_miner_worker import activate, synthetic_worker, PROJECT, drain
 
 
@@ -108,6 +109,8 @@ async def test_filtered_cells_match_raw_examples_controls_ages_and_intersections
 ):
     from app.infrastructure.db.repositories import miner_facets_repo
 
+    # Admit all 32 scans in one burst without waiting for the default 25 permits to refill.
+    monkeypatch.setattr(settings, "MINER_ORG_RPM", 600)
     await activate(db_session, cap=100)
     origin = datetime.now(UTC).replace(minute=17, second=0, microsecond=0) - timedelta(days=6)
 
@@ -142,6 +145,7 @@ async def test_filtered_cells_match_raw_examples_controls_ages_and_intersections
             worker.provider.low = failure
             await drain(db_session, worker)
     raw = await fetch()
+    assert raw[0]["assessed"] == 32
     c = raw[2][0]["comparison"]
     assert c["current_matched"] == 15 and c["baseline_matched"] == 15 and c["dimensions"] == ["language", "segment"]
     assert c["recurrence"] == "observed" and c["excess_flags"] == 2
