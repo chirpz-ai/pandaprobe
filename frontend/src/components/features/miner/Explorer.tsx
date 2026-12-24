@@ -285,6 +285,32 @@ function Summary({
   );
 }
 
+function CompareSummary({ data }: { data: Overview }) {
+  const { counts, assessed, eligible } = data;
+  const rate = assessed ? counts.flagged / assessed : null;
+  const summary = (format: (n: number) => string) =>
+    `${format(counts.flagged)}\u00a0flagged · ${format(assessed)}\u00a0assessed / ${format(eligible)}\u00a0eligible`;
+  const exact = summary(num);
+  const short = summary((n) => compact(n, 1_000));
+  return (
+    <div className="mn-cohort-summary">
+      <span>
+        <b>{percent(rate)}</b> of assessed flagged
+      </span>
+      {short === exact ? (
+        <span>{exact}</span>
+      ) : (
+        <Tooltip className="mn-count-tooltip" content={exact}>
+          <span tabIndex={0}>
+            <span aria-hidden="true">{short}</span>
+            <span className="sr-only">{exact}</span>
+          </span>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
 function ComparePane({
   props,
   filter,
@@ -311,7 +337,6 @@ function ComparePane({
     "map",
     props.camera,
   );
-  const rate = data?.assessed ? data.counts.flagged / data.assessed : null;
   return (
     <div className="mn-comparison" aria-busy={refreshing} inert={refreshing}>
       <div className="mn-between">
@@ -330,17 +355,7 @@ function ComparePane({
             </span>
           </div>
         )}
-        {data && (
-          <div className="mn-cohort-summary">
-            <span>
-              <b>{percent(rate)}</b> of assessed flagged
-            </span>
-            <span>
-              {num(data.counts.flagged)} flagged · {num(data.assessed)} assessed
-              / {num(data.eligible)} eligible
-            </span>
-          </div>
-        )}
+        {data && <CompareSummary data={data} />}
       </div>
       {result.isError ? (
         <Failure error={result.error} retry={props.refresh} />
@@ -714,11 +729,12 @@ export function Explorer({ api, status, refresh }: Props) {
             <>
               <strong title={areaSummary}>
                 <span aria-hidden="true">
-                  {compact(selection.data.total)}
+                  {compact(selection.data.total, 1_000)}
                   <span className="mn-area-caption"> selected</span>
                   <span className="mn-area-flags">
                     {" "}
-                    · {compact(selection.data.counts.flagged ?? 0)} flagged
+                    · {compact(selection.data.counts.flagged ?? 0, 1_000)}{" "}
+                    flagged
                   </span>
                 </span>
                 <span className="sr-only">{areaSummary}</span>
