@@ -142,13 +142,12 @@ export const labels: Record<Quality, string> = {
 export const byMask = (mask: number) =>
   metrics.filter((m) => !!(metricBits[m] & mask));
 export const num = (value: number) => value.toLocaleString("en-US");
-export const compact = (n: number) =>
-  n < 10000
-    ? num(n)
-    : Intl.NumberFormat("en-US", {
-        notation: "compact",
-        maximumFractionDigits: 1,
-      }).format(n);
+const compactFormat = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+export const compact = (n: number, threshold = 10_000) =>
+  n < threshold ? num(n) : compactFormat.format(n);
 export const percent = (n: number | null | undefined, places = 1) =>
   n == null ? "—" : (100 * n).toFixed(places) + "%";
 export const usd = (n: number | string) =>
