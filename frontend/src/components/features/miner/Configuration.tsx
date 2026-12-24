@@ -41,6 +41,7 @@ type Props = {
   api: MinerApi;
   status: Status;
   busy: boolean;
+  pause?: ReactNode;
   error: unknown;
   onSave: (command: Command) => void;
 };
@@ -317,6 +318,7 @@ function PolicyEditor({
   busy,
   error,
   onSave,
+  pause,
 }: Props & { initial: Policy; definitions: MetricDefinition[] }) {
   const [draft, setDraft] = useState(initial);
   const [cap, setCap] = useState(initial.cap ?? defaultPolicy.cap);
@@ -719,9 +721,13 @@ function PolicyEditor({
             <>
               {status.pending > 0 && (
                 <p className="mn-warning" role="status">
-                  Pause Miner and let {num(status.pending)} authorized{" "}
-                  {status.pending === 1 ? "scan finish" : "scans finish"} before
-                  saving changes.
+                  <span>
+                    {pause ? "Pause Miner and let" : "Wait for"}{" "}
+                    {num(status.pending)} authorized{" "}
+                    {status.pending === 1 ? "scan" : "scans"}{" "}
+                    {pause ? "finish" : "to finish"} before saving changes.
+                  </span>
+                  {pause}
                 </p>
               )}
               {!!error && <Failure error={error} />}
