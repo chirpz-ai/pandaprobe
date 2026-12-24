@@ -144,6 +144,11 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+.mn-titlebar .mn-stop {
+  height: 30px;
+  font: var(--text-xs)/1.5 var(--mono);
+  color: var(--alert);
+}
 .mn-state,
 .mn-result {
   display: inline-flex;
@@ -330,25 +335,25 @@
     transform: rotate(1turn);
   }
 }
-.mn-settings {
-  width: min(100%, 1120px);
-  margin-inline: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 14px 0;
-}
 .mn-setup {
   --line: var(--color-border);
   --hairline: var(--color-divider);
   --ink: var(--color-text);
   --soft: var(--color-text-dim);
   --dim: var(--color-text-muted);
-  --approval-space: 6.5rem;
-  max-width: 56rem;
-  padding: 0;
+  width: min(100%, 56rem);
+  margin-inline: auto;
   font-family: var(--mono);
-  gap: 20px;
+}
+.mn-settings-note {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--soft);
+}
+.mn-settings-note svg {
+  margin-top: 2px;
 }
 .mn-setup .mn-mode-heading {
   font: 400 var(--text-sm)/1.28 var(--mono);
@@ -358,8 +363,10 @@
   border-bottom: 0;
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
 }
+/* Keep keyboard focus clear of the sticky title and approval bar. */
 .mn-setup .mn-options :is(input, button, summary) {
-  scroll-margin-bottom: var(--approval-space);
+  scroll-margin-top: 2.5rem;
+  scroll-margin-bottom: calc(var(--approval-height, 6rem) + 2rem);
 }
 .mn-approval .mn-check {
   line-height: 1.65;
@@ -504,8 +511,7 @@ main:has(> .miner > .mn-usage) {
 .mn-options small,
 .mn-history p,
 .mn-hint,
-.mn-preview p,
-.mn-stop p {
+.mn-preview p {
   font-size: var(--text-xs);
   line-height: 1.6;
   color: var(--soft);
@@ -786,19 +792,6 @@ main:has(> .miner > .mn-usage) {
   color: var(--soft);
   font: var(--text-xs)/1.25 var(--mono);
 }
-.mn-stop {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  border-top: 1px solid var(--line);
-  width: min(100%, 1120px);
-  margin-inline: auto;
-  padding-block: 16px;
-}
-.mn-stop button {
-  color: var(--alert);
-}
 .mn-usage meter {
   width: 100%;
   height: 10px;
@@ -896,9 +889,6 @@ main:has(> .miner > .mn-usage) {
   .mn-usage {
     grid-template-columns: minmax(0, 1fr);
   }
-  .mn-settings {
-    padding: 0;
-  }
   .mn-titlebar > .mn-row {
     flex-wrap: wrap;
   }
@@ -914,10 +904,6 @@ main:has(> .miner > .mn-usage) {
   }
   .mn-option-body {
     padding: 0 14px 16px;
-  }
-  .mn-setup {
-    --approval-space: 11rem;
-    gap: 14px;
   }
   .mn-mode-picker {
     gap: 8px;
@@ -973,6 +959,23 @@ main:has(> .miner > .mn-usage) {
   }
   .mn-btn {
     padding-inline: 8px;
+  }
+}
+@container miner (max-width: 405px) {
+  .mn-titlebar:has(.mn-stop) {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 2px 7px;
+    & > .mn-row {
+      display: contents;
+    }
+    & h1 {
+      grid-column: 2 / -1;
+    }
+    & .mn-state {
+      grid-column: 2;
+      justify-self: start;
+    }
   }
 }
 @container miner (max-width: 330px) {
