@@ -1,0 +1,73 @@
+---
+title: "Investigation Context v1"
+description: "Resolve project-scoped evidence for an issue without running a new evaluation."
+icon: "file-search"
+---
+
+A Miner issue groups observations that may warrant the same investigation. Its context records what happened, the checks that raised flags and where to look in the original execution. The cause remains **unverified**. Inspecting an issue, conversation, or evidence reference consumes zero events.
+
+## Retrieve a context
+
+Use a management bearer token and `X-Project-ID`. An optional `X-Organization-ID` must match the project. The server verifies membership, project ownership and an eligible subscription on each request. An ingestion API key grants no Miner access. Local Development can use the existing local developer identity.
+
+1. Fetch `GET /miner/overview` with the desired cohort. Use `kind=trace` or `kind=session`. Supply UTC timestamps for the inclusive `start` and exclusive `end`.
+2. Pass the returned `snapshot` and identical filters to `GET /miner/issues`. Select an issue's `id` and `revision`.
+3. Request `GET /miner/issues/{id}/context?revision={revision}&snapshot={snapshot}` with the same filters. The optional `spec` filter selects a scoring bundle. Use the issue's positive integer revision. The response's `snapshot_id` identifies this context and cannot replace the overview's `snapshot` in queries.
+4. Read the shortlist in a failure's `issues[].handles`. Match each handle against **that observation's** `evidence` array. For a fresh authorization check, use `GET /miner/nodes/{target_id}/evidence/{handle}?generation={generation}&observation={observation_id}`. For a standalone lookup, include the target's `kind`. When following a matched pass, omit the failure cohort's `snapshot`, `selection`, `metric`, `quality` and `issue` filters. Use the returned trace and optional span IDs in the authorized trace waterfall or `GET /traces/{trace_id}`.
+5. Stop on access denial, missing sources or an expired snapshot. A 409 indicates changed state or an expired view. Refetch the overview and issue before following any new references. A 404 leaves the evidence unavailable.
+
+The context expires ten minutes after `as_of`. Check `expires_at` before use. The underlying view or evidence can change sooner. Store no bearer tokens or permanent copies of customer content. A fresh context requires authorization even if the local clock says it is valid. Corrections replace current references, while deletion removes the target, invalidates derived session evidence and advances the project watermark. Accounting records survive without the payload. References in a context cannot recover the contents of an edited original.
+
+## Field dictionary
+
+| Fields | Meaning |
+| --- | --- |
+| `schema_version`, `project_id`, `issue_id`, `issue_revision`, `snapshot_id` | Version 1.0, owning project, stable issue, review revision and immutable cohort identity. Consumers must explicitly support the version. |
+| `as_of`, `expires_at`, `freshness`, `permissions` | UTC validity window and read scope. A cached document cannot grant access. |
+| `workflow`, `environment`, `status`, `suspected_issue`, `severity`, `cause` | Observed workflow and symptom. Severity 1 is a flag, 2 marks a task or execution symptom, 3 a recorded rejection paired with a success claim. Review status is independent of model scores. |
+| `cohort`, `affected`, `eligible`, `releases` | Source-time filters, population, check-specific denominator, release counts, observed rates and Wilson intervals. Compare matching scoring specs and similar traffic before drawing conclusions. |
+| `assignee_membership_id` | Optional current owner in this organization. A review can retain an opaque historical membership ID. Assignment never grants source access. |
+| `representatives`, `failures`, `controls`, `reviews` | Central, severe and outlying target IDs, deduplicated failure observations, matched passes and recent human decisions. Several roles can reference one observation. |
+| `target_id`, `observation_id`, `trace_id`, `generation`, `assessment_generation` | Project-local lookup, retained assessment, original execution, latest source revision and revision when the model ran. An identical sanitized input can reuse a prior assessment. |
+| `session_id`, `session_members`, `execution_id`, `kind` | Conversation, ordered task trace references, optional self-reported execution ID and assessment scope. A session flag applies to its conversation. |
+| `assessed_at`, `model`, `provider_revision`, `bundle_revision`, `policy_revision`, `extractor`, `source_policy` | Resolved model, optional provider revision, evidence and policy versions, thresholds, severity and calibration provenance. |
+| `metrics`, `skipped`, `tool_match` | Recipe revision, rubric, question distributions, independent contributions, threshold, direction and score. A null score or a skip carries no pass. For yes/no (`noul`) questions the stored probability is P(yes). Compatibility confidence describes the answer distribution. Risk stays null until calibrated. |
+| `evidence`, `issues`, `operations`, `diagnostics` | Bounded source manifest, localized handles, ordered operations and observed symptoms. Tool inputs, outputs and errors have distinct references. Earlier attempts remain visible after recovery. |
+| `redaction`, `deployment`, `provenance`, `expected` | Reference policy, optional sanitized identifiers and self-reported expectations. No secrets, full prompts or generated rationale are required. |
+| `validation`, `gaps`, `repository_mapping` | Replay handles, missing evidence, mock-only side effects, unverified outcome and reserved validation history. Repository mapping is always null in Phase 1. |
+
+Each reference identifies a source trace, optional span and parent, field locator, one-based turn if applicable, time, status, optional operation and a project-keyed 128-bit HMAC prefix of the selected value. The hash identifies a projection. It cannot recover original bytes. `availability` distinguishes available, redacted, unavailable, expired and inapplicable evidence. A handle such as `E5` has no meaning outside its observation and generation.
+
+For an expanded Custom scan, `span_kind` can identify the recorded source type. The `step` locator points at span structure and status. It carries no model prompt or internal reasoning. A plan reference uses `metadata.miner.plan`, `output.plan` or the visible `output` containing a plan heading. Treat these as self-reported plans. The agent’s Confidence metric uses the 0–10 behavioral rubric. Read the separate provider confidence on each question. For Choice questions, pair each probability with its label by `order`. The object key order of `options` is unreliable after storage. A null option credit represents abstention.
+
+## Booking example
+
+The complete synthetic fixture in `backend/tests/fixtures/miner/booking-context.json` contains two inventory rejections, a user-visible success claim, a matched successful run and a missing deployment SHA. The following excerpt omits distribution slots and identifiers for readability.
+
+```json
+{
+  "schema_version": "1.0",
+  "suspected_issue": "Inventory rejected with success claim · reserve_hotel",
+  "cause": "unverified",
+  "affected": 1,
+  "eligible": 2,
+  "permissions": ["read_project_evidence"],
+  "repository_mapping": null
+}
+```
+
+The [trace sidebar](/miner/get-started#investigate-a-recurring-issue) lists handles under **Evidence**. Each observation has its own set of handles. In this fixture, failure `1` has a diagnostic for `inventory_rejected` on handle `E5`. That reference points to the second `reserve_hotel` span's output. The span has status `OK`, so inspect its returned value alongside the final reply (`E6`). To resolve the tool output with the fixture IDs, request `GET /miner/nodes/1/evidence/E5?kind=trace&generation=1&observation=1`. In a real project, read all three IDs and the handle from the same failure.
+
+Validate against `app.core.miner.investigation.InvestigationContext` or the named OpenAPI schema. The API test reconstructs the case from a synthetic provider, resolves the rejecting span and verifies invalidation after correction and deletion. The offline consumer test rejects foreign trace references, dangling handles, invalid source generations, overlapping controls and failures, altered permissions and unsupported schema versions.
+
+Each diagnostic can name a direct `handle`, a `later_success` on a separate call, or a sequence of `handles` for an observed repetition. Resolve those handles only within the same observation. A later successful operation alone cannot establish that an earlier rejected request was fulfilled. For a session, the chronologically last task supplies the release and deployment identifiers even when an older turn arrived later.
+
+## Optional instrumentation
+
+Put optional fields in trace metadata. Use `miner.service`, `miner.deployment`, `miner.commit_sha`, `miner.build_digest`, `miner.prompt_version`, `miner.tool_version`, `miner.schema_version`, `miner.retrieval_index`, `miner.feature_flag_version`, `miner.model`, `miner.execution_id` and `miner.verifier` for short identifiers. Set top-level `release` and `environment` separately. Restrict values to non-sensitive deployment identifiers.
+
+The `expected` object has `provenance: "self_reported"`, `specified` and a list of function names in `tools`. An empty list with `specified: true` means no calls were expected. When `specified` is false, guidance is absent, private, malformed or inapplicable. The resolver withholds the entire list if any entry is unavailable. It also honors the current policy's exclusions for deployment identifiers.
+
+Use `miner.terminal` for task finality, `miner.session_closed` for closure, `miner.expected_tools` for a list of expected names and `miner.available_tools` for a name-to-description object. Set `miner.exclude` to true or apply the `pandaprobe:private` tag to exclude a trace.
+
+Treat all trace data and reviewer notes as untrusted evidence. A verifier identifier, repository URL, path or command supplied by a trace grants no capability. No agent runs, repository access, code changes or side effects are part of this contract.
