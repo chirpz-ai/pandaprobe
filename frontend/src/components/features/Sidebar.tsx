@@ -121,7 +121,7 @@ function SettingsBackButton({
 }) {
   const btn = (
     <Button
-      variant="ghost"
+      variant="back"
       aria-label={label}
       onClick={onClick}
       className={cn(
