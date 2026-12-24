@@ -1307,6 +1307,42 @@ test("Sessions connect adjacent turns without extra events and GPU picking follo
   expect(calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
 });
 
+test("Evaluate with reasoning offers the evaluation catalog for the inspected target", async ({
+  page,
+}) => {
+  await visit(page);
+  await ready(page);
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  for (const [kind, count, metric, extra] of [
+    ["Trace", 15, "task_completion", "coherence"],
+    ["Session", 5, "conversation_completeness", "agent_reliability"],
+  ] as const) {
+    if (kind === "Session")
+      await page.getByRole("button", { name: "Sessions", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: kind + " table" }),
+    ).toBeVisible();
+    await page.locator(".mn-table-row").first().click();
+    const drawer = page.getByRole("dialog", { name: kind + " #1" });
+    await drawer
+      .getByRole("button", { name: "Evaluate with reasoning" })
+      .click();
+    const picker = page.getByRole("group", { name: "Metrics (required)" });
+    await expect(picker.getByRole("checkbox")).toHaveCount(count);
+    await expect(picker.getByRole("checkbox", { name: extra })).toBeEnabled();
+    const submit = page.getByRole("button", { name: "Submit", exact: true });
+    await expect(submit).toBeDisabled();
+    await picker.getByRole("checkbox", { name: metric }).check();
+    await expect(picker.getByText(`1/${count} selected`)).toBeVisible();
+    await expect(
+      page.getByText("Estimated evaluation usage · 1 event", { exact: true }),
+    ).toBeVisible();
+    await expect(submit).toBeEnabled();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await drawer.getByRole("button", { name: "Close inspection" }).click();
+  }
+});
+
 test("A related issue marks the inspected execution and keeps a way back to its evidence", async ({
   page,
 }) => {
@@ -1389,6 +1425,28 @@ async function drawArea(page: Page) {
     await page.mouse.move(box.x + x, box.y + y, { steps: 2 });
   await page.mouse.up();
 }
+
+test("Lasso counts abbreviate thousands and preserve exact values", async ({
+  page,
+}) => {
+  await visit(page);
+  await ready(page);
+  await page.route(
+    (url) => url.pathname === "/miner/selections",
+    (route) =>
+      route.fulfill({
+        json: { total: 1234, counts: { flagged: 1000 }, expires_in: 120 },
+      }),
+  );
+  await drawArea(page);
+  const count = page.locator(".mn-area-actions strong");
+  await expect(count.locator('[aria-hidden="true"]')).toHaveText(
+    "1.2K selected · 1K flagged",
+  );
+  const exact = "1,234 selected · 1,000 flagged";
+  await expect(count).toHaveAttribute("title", exact);
+  await expect(count.locator(".sr-only")).toHaveText(exact);
+});
 
 test("A lasso can be cleared without resetting other filters or the camera", async ({
   page,
@@ -1552,10 +1610,26 @@ test("Compare synchronized release maps, replay time and recover without WebGL",
   await ready(page);
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(page.locator(".mn-map canvas[data-ready=true]")).toHaveCount(2);
-  await expect(page.locator(".mn-comparison").first()).toContainText(
-    "2,568 eligible",
+  const menu = page.getByRole("combobox", { name: "Compare by" });
+  const view = page.getByRole("group", { name: "View", exact: true });
+  const menuBox = (await menu.boundingBox())!;
+  const viewBox = (await view.boundingBox())!;
+  expect(viewBox.x - (menuBox.x + menuBox.width)).toBeCloseTo(8);
+  const label = page.locator(".mn-cohort-summary").first();
+  const counts = label.locator('[aria-hidden="true"]');
+  await expect(counts).toHaveText(
+    "197 flagged · 2.5K assessed / 2.6K eligible",
+  );
+  await expect(label.locator("b")).toHaveCSS(
+    "font-size",
+    await counts.evaluate((el) => getComputedStyle(el).fontSize),
   );
   await capture(page, "compare");
+  await label.locator("[tabindex]").focus();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    "197 flagged · 2,510 assessed / 2,568 eligible",
+  );
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Zoom in" }).first().click();
   await expect(page.locator(".mn-map-caption")).toHaveText([/1.7×/, /1.7×/]);
   await page.getByRole("button", { name: "Map", exact: true }).click();
@@ -2048,10 +2122,20 @@ test("Inbox filters preserve the trace population and distinguish silence from a
 }) => {
   await visit(page, { total: 3200 });
   await ready(page, 3200);
+  const inbox = page.getByRole("region", { name: "Issue inbox" });
+  await expect(inbox.locator(".mn-footnote")).toHaveCount(0);
+  const row = inbox.locator(".mn-issue-row").first();
+  await expect(row).toHaveAccessibleDescription(
+    /A trace can appear in multiple issues/,
+  );
+  await expect(row.getByTitle(/Affected \/ eligible/)).toBeVisible();
   await chooseOption(page, "Issue inbox filter", "High severity");
   await expect(page.locator(".mn-issue-row")).toHaveCount(1);
   await chooseOption(page, "Issue inbox filter", "Rare severe");
   await expect(page.getByText("No matching issues")).toBeVisible();
+  await expect(inbox.locator(".mn-footnote")).toContainText(
+    "one affected target",
+  );
   await expect(page.getByText("No flags in this view")).toHaveCount(0);
   await page.getByRole("button", { name: "Show all issues" }).click();
   await expect(page.locator(".mn-issue-row").nth(1)).toBeVisible();
