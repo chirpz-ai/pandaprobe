@@ -4,6 +4,7 @@ import {
   metricScope,
   type Metric,
 } from "../src/lib/constants/minerMetrics";
+import type { MetricSummary } from "../src/lib/api/types";
 
 const checks: Record<Metric, [string, string[]]> = {
   answer_relevancy: [
@@ -81,3 +82,28 @@ export const catalog = (Object.keys(checks) as Metric[]).map((metric_name) => ({
   requires: checks[metric_name][1],
   questions: [],
 }));
+
+// The shared evaluation picker also offers metrics outside Miner's decision checks.
+export const evaluationMetrics: MetricSummary[] = [
+  ...catalog.map(({ metric_name, scope, guidance }) => ({
+    name: metric_name,
+    category: scope,
+    description: guidance,
+  })),
+  {
+    name: "coherence",
+    category: "trace",
+    description:
+      "Evaluates whether the agent's output logically follows from its input.",
+  },
+  {
+    name: "agent_consistency",
+    category: "session",
+    description: "Evaluates overall stability across a session.",
+  },
+  {
+    name: "agent_reliability",
+    category: "session",
+    description: "Evaluates worst-case failure risk across a session.",
+  },
+];
