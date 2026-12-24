@@ -1,0 +1,187 @@
+---
+title: "Operate a Miner worker"
+description: "Configure a private deployment, measure load, reconcile events and recover safely."
+icon: "server"
+---
+
+Miner is opt-in. The API and the ingestion worker write a small coalesced target in the trace transaction. A dedicated process leases work from PostgreSQL. It calls the direct Gemini Decisions API through the same LiteLLM engine as chat and embeddings. The provider call runs outside the database transaction. Redis coordinates provider permits and holds disposable projections. Celery Beat schedules bounded repairs. No decision inference runs on the normal evaluation or ingestion queue.
+
+<Warning>
+Review the data destination, pricing, account terms, quotas and calibration evidence before activating a project. A configured worker can process previously authorized queued work as soon as it starts. Even local Development scans can incur real Gemini costs. During maintenance, [keep the dedicated workers stopped](#stop-or-roll-back) until queued work can resume.
+</Warning>
+
+## Start locally from source
+
+`make up` starts the dedicated `miner` service with the rest of the stack. `make run` is an alias. Both Compose files include the worker by default. No root environment file, Compose profile or feature switch is required.
+
+1. Use matching API, worker and dashboard versions. The app entrypoint applies migrations before the worker starts. Revision `11f71ec7b971` widens the two Miner metric masks after `aee9f79fd8f5`. Apply it before saving an expanded Custom policy. On large target tables, allow for a table rewrite and an exclusive lock. Schedule the migration accordingly. Older workers cannot interpret the added checks, and older dashboards cannot decode version 2 tiles. Upgrade all readers and workers together. Do not narrow the columns while values exceed the signed 16-bit range.
+2. Use the existing `backend/.env.development`. Copy `backend/.env.example` only for a new installation. Host processes select `.env.<environment>` from `APP_ENV` in the shell or the base `.env` file. Development is the default. Shell variables take precedence.
+3. For real scans, configure the existing `GEMINI_API_KEY` for the direct Gemini API. Keep `EVAL_DECISION_MODEL=gemini/gemini-decision-2`. Generate a separate `MINER_DIGEST_KEY` once per installation with `openssl rand -hex 32`. Store it privately and use the same value on every Miner replica. Vertex chat and embedding settings stay independent.
+4. Leave `GEMINI_API_BASE` unset. LiteLLM selects the direct Gemini endpoint. A custom destination or a missing key causes `configuration_error`. Work stays queued while maintenance continues. Restart the worker after changing settings.
+5. Each Startup, Enterprise or local Development project opts in independently. Review the project cap and any available forecast, then authorize scans in the dashboard. No list of project IDs is required. Check provider usage separately from customer events.
+
+```bash
+make up
+make ps
+make logs-miner
+```
+
+Use `docker-compose.yml` only with published images that include the matching schema and worker. Both Compose files use [service environment overrides](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/) to clear the digest key on the API, ordinary worker and Beat. They clear unrelated provider, billing and integration credentials on the Miner worker. Keep the shared file private. For a host worker run `uv run python -m app.infrastructure.queue.miner` from `backend` with the appropriate local database and cache addresses. Set `LITELLM_LOCAL_MODEL_COST_MAP=True` for deterministic startup.
+
+### Test with a local Development organization
+
+Set `AUTH_ENABLED=false` in `backend/.env.development` and `NEXT_PUBLIC_AUTH_ENABLED=false` in `frontend/.env.development` on a private development machine. Keep `APP_ENV=development`, run `make up` to reload the settings, then open the dashboard at `http://localhost:3000/`. The local identity (`dev@localhost`) gets a Development organization and a default project on first use. A signed-in Hobby account still needs an upgrade even when the server runs locally.
+
+The same PostgreSQL volume retains existing traces. Switching identities does not transfer them or grant access to another organization. To test an authorized sample in Development, replay sanitized traces with new trace and span IDs, remap parent references and use an API key from the Development organization. To scan history in place, the original organization needs an eligible subscription. After activation, select the event counter in the Miner header to open **Usage and backfills**. Under **Historical scans**, preview and approve a window based on trace arrival time. You can activate a project even without matching arrivals in the past seven complete UTC days. Development scans can still incur real Gemini costs.
+
+**Returning after time offline.** Local Development uses 30-day periods. When the period has ended, the next subscription read that needs renewal or a Miner operation that locks the subscription advances directly to the current window. The original cadence is preserved and skipped periods stay empty. A read-only forecast can project the current window without writing it. No scheduled startup task or manual renewal is needed.
+
+This applies only with `APP_ENV=development` and `AUTH_ENABLED=false` to an active, uncancelled Development subscription without Stripe customer or subscription IDs. Hobby, Startup and Enterprise keep their existing entitlement and renewal rules.
+
+### Why the digest key must stay stable
+
+Miner uses a secret of at least 32 characters to create project-specific HMAC fingerprints of selected evidence and logical scans. These let retries find earlier work and settlements without copying the source text into identifiers. The key stays local and is independent of Gemini credential rotation. The worker rejects a missing key or one that matches the Gemini credential. When consolidating an existing setup, copy its original digest key into the shared configuration. Changing it breaks comparisons with older fingerprints. Preserve it during restores. Drain, reconcile and plan an identity migration before rotating it.
+
+## Capacity and limits
+
+Celery prefork children and solo workers keep one database connection for consecutive trace writes. Budget up to one connection per active child, including autoscaled processes. Each task has its own transaction and session. The writer releases the idle connection before other task types, after a failure and on graceful shutdown. Set `TRACE_WORKER_REUSE_CONNECTION=false` to use a fresh connection per task. Eager, threads and greenlet workers keep the one-shot path.
+
+| Setting | Initial value | Meaning |
+| --- | --- | --- |
+| `MINER_WORKER_CONCURRENCY` | 16 | Upper bound on simultaneously claimed requests per replica. |
+| `MINER_WORKER_STALL_GRACE_SECONDS` | 300 | Seconds with every evaluation slot occupied and no task finishing before the local health probe returns 503. |
+| `MINER_EVIDENCE_BATCH_BYTES` | 33554432 | Bound the raw evidence projected together. Keep enough memory for decoded objects and HTTP requests. |
+| `MINER_TIMEOUT_SECONDS`, `MINER_LEASE_SECONDS` | 30, 120 | The lease must exceed the timeout by more than two seconds. Expiry fences stale writers. |
+| `MINER_MAX_ATTEMPTS` | 4 | Bound retryable attempts per source generation. |
+| `MINER_TRACE_TOKENS`, `MINER_SESSION_TOKENS` | 4000, 12000 | Shared input envelopes, including question overhead. Whole checks that cannot fit are skipped. |
+| `MINER_PROVIDER_RPM`, `MINER_PROVIDER_TPM` | 12000, 9600000 | Total request and input-token budgets per minute across replicas sharing the same limiter. Reduce these for other workloads on the provider project. |
+| `MINER_ORG_RPM`, `MINER_ORG_TPM` | 300, 1000000 | Shared across all projects in an organization. Override negotiated terms through `MINER_ORG_LIMITS`. |
+| `MINER_MAX_CORRECTIONS`, `MINER_CORRECTION_SECONDS` | 1, 86400 | Maximum free coalesced correction count and window. |
+
+When live and historical work stay ready, the scheduler offers one in ten project slots to catch-up or backfill. It can use spare slots sooner. Replicas advance the same counter on actual claims. Provider throttling defers historical dispatch first.
+
+The shared limiter counts reservations for the minute following their latest permitted dispatch. A two-second allowance between permit acquisition and dispatch plus one-second buckets may reduce sustained throughput by about 5% under constant pressure. A `dispatch_delayed` target waited too long for authorization. The worker returns its reservation and retries the handoff without spending a customer event or a model retry. Check database lock waits, connection pool pressure and replica saturation if this persists.
+
+Custom policies can include up to 35 questions per trace or nine per settled conversation. The shared input budget stays at `MINER_TRACE_TOKENS` or `MINER_SESSION_TOKENS`. Estimates for expanded bundles reserve question overhead and label text, then count shared evidence bytewise. Inspect omitted checks and compare estimates with provider receipts before tuning these settings. The dashboard counts one published event per target regardless of question count.
+
+Review the current [Gemini limits](https://aistudio.google.com/docs/rate-limits) for the actual paid project. Leave headroom and test changing quotas before expanding access. Set `MINER_ORG_LIMITS` as an object keyed by organization UUID, with positive integer `requests_per_minute` and `input_tokens_per_minute`. See `backend/.env.example` for the JSON shape. Requests and tokens are paced and checked over a trailing minute. The boundary second is retained conservatively. Every physical request takes permits, including retries. A Redis outage defers dispatch. Only an unsent request can return its request permit.
+
+Use `gemini/gemini-decision-2` for the current checks and pricing. The worker verifies that the requested model matches `EVAL_DECISION_MODEL` and uses the direct Gemini provider. Each permit allows one `litellm.asystemone` call. The worker disables SDK retries and caching, uses retry timing returned by LiteLLM when available and applies its own backoff. LiteLLM manages connections and redirects.
+
+Miner stores the resolved model name with the ordered questions and evidence extractor. The provider revision stays null unless the SDK returns a model version. Review canary results when changing a model alias or upgrading LiteLLM. Calibration requires an exact bundle and provider revision match. The customer event ID is independent of the model and bundle.
+
+The default `MINER_INPUT_NANO_USD` estimate of 100 nano-USD per input token equals $0.10 per million. Check the actual rate on your provider account. Miner derives the provider cost revision from that rate for each receipt. Changing the rate leaves existing receipts and the customer event price intact. Never use an unreviewed curve as a defect probability.
+
+## Invoice rollover
+
+An authorized request belongs to the billing period that admitted it. Between periods, `awaiting billing period` is a temporary limit. The worker waits 30 seconds, then checks ownership, subscription, consent, cap and the new billing record again. An old response cannot settle after its period closes. Its physical attempt and cost remain visible. A fresh attempt may publish once under the new period within the retry budget. An actual loss of entitlement or a change in approved terms still requires intervention.
+
+## Monitor and recover
+
+Miner serves `GET /health` on `0.0.0.0:$PORT` inside the worker process. Both Compose files set `PORT=8080` and check the endpoint inside the container. They publish no host port. If you launch the Python module directly without `PORT`, it runs without the HTTP listener.
+
+The probe checks **this replica**. The HTTP listener runs on a separate thread and exits with the worker. It returns 503 until the first heartbeat, during shutdown, or if either of these checks fails. Otherwise it returns 200.
+
+- **Scheduler progress.** The dispatch loop refreshes a local heartbeat about every 15 seconds, including while idle. A gap of 90 seconds fails the probe.
+- **Evaluation progress.** Once the last free slot fills, every slot must stay occupied without a single completion for `MINER_WORKER_STALL_GRACE_SECONDS` before the probe fails. Any task finishing, failing or being cancelled clears the timer, even if its slot refills immediately. A stalled replica stops renewing its shared Redis availability. Other replicas can still report ready.
+
+The default five-minute grace period leaves two minutes beyond the longest supported provider timeout for other work such as database writes. Tune it using the longest normal gap between completions at full occupancy. Time waiting in the queue does not count.
+
+The health check never cancels an evaluation. `MINER_TIMEOUT_SECONDS` limits a provider request. `MINER_LEASE_SECONDS` controls how long a worker owns a scan. A worker that loses ownership cannot publish a late result. After a restart, the existing cleanup loop checks for expired leases about every 10 seconds, releases abandoned reservations and retries eligible work within the attempt limit. Only a successful publication settles a usage event.
+
+Miner uses `restart: on-failure` in both Compose files, matching the API, Celery worker and Beat. Docker restarts Miner after a nonzero exit. A failed health check alone marks the container unhealthy. On Cloud Run, configure the liveness probe below to replace an unresponsive container.
+
+Worker readiness is shared across the deployment and expires after 90 seconds in Redis. A healthy container can report `configuration_error` if credentials, model or pricing need attention. When all worker beacons expire, the dashboard reports `worker_offline`. Activation can succeed while a worker is offline. Dispatch requires a ready worker, an authorized project, current entitlement, valid evidence, permit capacity and a billable period.
+
+If a project reports `provider_billing_unavailable`, Gemini returned HTTP 402. Check the provider project linked to the worker's `GEMINI_API_KEY` in [AI Studio billing](https://aistudio.google.com/billing). On a Prepay account, the Gemini API balance must be above zero even if AI Studio shows eligible Google Cloud credits. After a purchase clears, [Google applies eligible Cloud credits first](https://aistudio.google.com/docs/billing#buy-credits). A rejected request consumes no Miner event. Restore the provider account before resuming the affected project. Use a separate catch-up operation for the gap if needed.
+
+| Signal | Action |
+| --- | --- |
+| `miner_queue_health` | Inspect oldest due time, active leases, depth by origin and expired leases. If work ages beyond 180 seconds, compare worker capacity, quotas and database waits. |
+| `miner_provider_capacity` | Inspect trailing requests, tokens, remaining capacity, backoff and circuit time. A 429 lowers admission immediately. History yields first. |
+| `miner_provider_health` | Investigate missing token reports, spend without publications, or sustained unit-cost increases. Compare bundle, model and price revision. Unknown usage makes reported spend a lower bound. |
+| `miner_provider_account` | Reconcile the optional account statement with provider billing and other linked projects. Request additional capacity well before projected exhaustion. |
+| `miner_detection_health` | Investigate an increase in flags or loss of coverage. Check unassessed reason groups, changed scorer versions, scope and queue pressure. Incomplete projections have no rate estimate. |
+| `miner_issue_transition` | Count committed recurrences, reopenings and review actions. A reversal is a switch between confirm and dismiss, ignoring intervening administrative actions. |
+| `miner_database_health` | Track connections, visible lock waits and dirty source hours older than two hours. Use differences in cumulative deadlock, temporary file and block counters across samples with the same statistics reset date. These counters cover the entire database. |
+| `miner_tile_health` | Compare cache hits and elapsed time from opening the reader through tile assembly and authorization. Check HTTP 409 rates separately for obsolete snapshots. Busy viewports use a coherent as-of read and can contain multiple tiles. |
+| `miner_telemetry_unavailable`, `miner_maintenance_interrupted` | Restore telemetry and inspect database, queue, rollup and Redis health. Do not infer zero cost or zero demand from missing samples. |
+| `miner_scan_interrupted`, `miner_loop_error` | Inspect the sanitized error class and service health. Restore the dependency. Do not replay by deleting reservations or manufacturing a new operation ID. |
+
+Set `MINER_PROVIDER_STATEMENT` on the monitoring worker fleet when an authoritative account snapshot is available. The JSON fields are `as_of`, `resets_at`, `remaining_usd` and `other_hourly_usd`. Refresh within 24 hours. Use timezone-aware dates and account-wide remaining headroom. Include demand outside this Miner fleet in the hourly estimate. Missing or stale statements carry no exhaustion estimate. This telemetry **never sets an internal spending ceiling**.
+
+Each hourly sample compares three recent five-minute intervals to the preceding 45 minutes. The sustained-increase alert requires 1.5× baseline unit cost, at least five publications per recent interval and 15 in the baseline. A cost alert does not halt scanning. Five consecutive provider faults can open a 60-second circuit. Schema faults affect the specific bundle. A single recovery probe tests the path. A project credential or consent error requires operator attention. Review any gap before resuming.
+
+Miner uses the standard backend logger and inherits the same log level and format. With `make up`, use `make logs-miner` for the worker stream or open the shared daily file in `backend/logs/`. On Cloud Run, stdout goes to Cloud Logging and the daily file uses [container memory](https://docs.cloud.google.com/run/docs/container-contract#filesystem). Production defaults to `WARNING`. Set `LOG_LEVEL=INFO` to include routine health reports. Operator health logs identify projects by the first 16 hexadecimal characters of SHA-256 over the 16 UUID bytes. Issue events omit reviewer text.
+
+The detection monitor rotates over 32 active projects per minute. It compares the last complete UTC source hour beyond the configured quiet period plus three minutes of grace with the six preceding hours, separately for traces and sessions. A missing hour has no captured traffic. A dirty or rebuilding hour suppresses rate comparisons. Use capture and queue alarms for traffic that never reached Miner.
+
+* **Coverage loss** means the assessed share of captured targets fell at least 15 percentage points. This can also signal intentional exclusions.
+* **Flag increase** means the flagged share among assessed targets rose at least five percentage points. The observed scorer sets and single policy must match.
+* Each alert needs at least 100 recent and 300 prior observations in its denominator and a difference of at least three pooled standard errors. These are operational screens. A workflow mix change, backfill or correlated sessions can affect them. Review deployments and labeled examples before interpreting a change.
+
+### Reconcile events
+
+The authoritative unit is a `settled` row in `decision_eval_usage`. Compare by organization, period and kind with `usage_records`. A reserved row consumes project headroom until settlement, release or expiry. Corrections reuse the settled identity. Attempts have separate cost receipts and no Stripe events. Within each organization, combine the two decision categories with the original three once.
+
+```sql
+SELECT org_id, period_start, kind, status, count(*) AS events
+FROM decision_eval_usage
+WHERE org_id = :authorized_org AND period_start = :period_start
+  AND source = 'miner'
+GROUP BY org_id, period_start, kind, status
+ORDER BY kind, status;
+```
+
+Run read-only diagnostics under your operator access policy. The repair job compares project meters and UTC day summaries against the ledger. The regular usage sync preserves original counters and projects absolute decision counts. Closing waits for open reservations. A reservation sweeper handles expired holds in pages. A project deletion releases all its uncharged holds and preserves its settled history under the organization. A busy overage lock rejects the cancellation or renewal webhook for retry. The durable report and the final billing fence commit together before cancellation delivers any item. A mismatch on a billed period requires a billing review. Preserve the original immutable report, Stripe idempotency key and provider receipts. Do not edit counts or force another delivery.
+
+Billing history shows **Pending** for an open period, **Closed** for a period that ended without a linked paid invoice, and **Billed** once a matching paid invoice is linked. A separate overage report can still be awaiting delivery.
+
+A custom cancellation date changes the current period’s end and preserves usage and project caps. A verified billing cycle reset closes the old period at the new billing anchor and starts a fresh allowance. Unfinished scans lose their old reservations without a charge. Published scans stay in the old period. A reset may have no immediate invoice. The `cycle_reset` entry in `billing_reports` lets the worker reconcile late usage and carries no charge itself.
+
+If an older paid renewal remains open, check the Stripe event delivery and compare the subscription ID and both UTC timestamps against the usage record. Adjacent periods can share a boundary. An unexplained overlap or missing historical record requires review. Resolve the mismatch before retrying the original event. Never copy counters between periods based on the calendar date alone.
+
+The original three usage counters keep their existing periodic Redis-to-PostgreSQL synchronization. Each sync also checkpoints project attribution in `usage_projects`. A cold cache can restore the last committed values. Unsynchronized ingestion and generative increments still depend on Redis durability. Keep persistence and recovery enabled, monitor evictions and reconcile gaps before invoice close. The first billing period starting on a UTC date keeps its original Redis key. Additional starts on that date have a timestamp suffix. Upgrade all API, worker and billing writers together before starting the new Miner workers.
+
+Evidence reads and threshold changes validate the same saved bundle of model, extractor and ordered checks. Changing a threshold reuses the stored answers without a new Gemini call or a Miner event.
+
+Evidence bindings store each trace, turn or span locator once. The API and maintenance reader accept both original reference objects and the compact `refs-1` format. Upgrade readers before enabling a worker that writes the new format. Keep those readers available during rollback. The investigation contract remains v1.
+
+Receipts older than 48 hours compact into operational aggregates by project, period, UTC day, scope, bundle, model, price revision and outcome. Source deletion removes current observations and invalidates dependent session evidence. Billing records retain opaque accounting identifiers. Back up the database and restore into a private environment with outbound networking blocked before testing recovery.
+
+### Stop or roll back
+
+Use **Pause** for a single project. Authorized scans may still finish. After **Resume**, use **Last gap** in [Historical scans](/miner/get-started#scan-historical-activity) to review missed activity. To interrupt Miner across all projects, stop the dedicated Miner workers. Leave the API, ingestion and regular evaluation workers running.
+
+**Cloud Run.** In each region, open the Miner service and record its current scaling settings. Under **Scaling**, select **Manual scaling**, set **Number of instances** to **0** and save. [Disabling a service](https://docs.cloud.google.com/run/docs/configuring/services/manual-scaling#disable) requires manual scaling. A minimum of zero still allows autoscaling. Check for revisions kept active solely by traffic tags, which Cloud Run leaves running. Verify that every Miner instance has stopped and that no deployment or scheduled scaler will restart it. Restore the previous settings to resume.
+
+**Local development.** From the repository root, use `docker compose -f docker-compose.dev.yml stop miner` and `docker compose -f docker-compose.dev.yml start miner`.
+
+Stopping workers preserves project settings. Eligible traces continue to queue. Requests already sent to Gemini may finish and incur costs during shutdown. Workers recover expired leases and process queued work when they restart. If that backlog needs review first, pause the affected projects before restarting.
+
+For a capture outage, record the affected UTC window and last safe version. Stop admissions, check source and session changes and use a bounded, approved history request for missing coverage. Never silently bill a historical window. Roll back code to compatible readers and keep additive schema in place. Dropping ledger or evidence tables is destructive.
+
+## GCP rollout
+
+Use this configuration as a starting point for a private Cloud Run deployment. Verify capacity, failover and billing in staging before enabling production traffic.
+
+Supply the raw PostgreSQL username and password to every process, including migrations. SQLAlchemy connection strings now escape credentials consistently. If a deployment previously stored a percent-encoded password as a workaround, replace it with the original value before upgrading. A literal percent sequence in the secret is preserved.
+
+Deploy the dedicated Miner worker as a private Cloud Run service in your deployment infrastructure. Run `/app/.venv/bin/python -m app.infrastructure.queue.miner` from the backend image. Enable [instance-based billing](https://docs.cloud.google.com/run/docs/configuring/billing-settings) and keep [at least one instance](https://docs.cloud.google.com/run/docs/configuring/min-instances) running so the worker can pull from PostgreSQL between HTTP requests. Give the worker a dedicated service account, private database and Redis paths, and a pinned image digest. Grant access to the individual versioned secrets in [Secret Manager](https://docs.cloud.google.com/secret-manager/docs/best-practices). Restrict the paid API key to its intended use. Keep prompts, tokens and request bodies out of logs, callbacks and crash reports.
+
+Deploy compatible API, ingestion, Beat and Miner versions. Only the dedicated worker needs the digest key. Use a different digest secret for each environment. Use the existing direct Gemini secret for `GEMINI_API_KEY` wherever needed.
+
+Configure both [Cloud Run HTTP probes](https://docs.cloud.google.com/run/docs/configuring/healthchecks) on the service's container port. Cloud Run supplies `PORT`. Start with the probe settings below and verify them under load. Run Miner as the main process. The separate `worker_health.py` helper only understands Celery.
+
+| Probe | Path | Initial delay | Interval | Timeout | Failure threshold |
+| --- | --- | --- | --- | --- | --- |
+| Startup | `GET /health` | 10 s | 10 s | 5 s | 24 |
+| Liveness | `GET /health` | 30 s | 30 s | 5 s | 3 |
+
+On `SIGTERM`, Miner stops claiming work and lets active scans finish within the [container shutdown window](https://docs.cloud.google.com/run/docs/container-contract#instance-shutdown). A failed liveness check can lead to a forced kill without cleanup. Recovery relies on the database leases and usage ledger. During a staged rollout, verify startup, an idle interval, a forced replacement with synthetic work and exactly one settlement. Monitor repeated restarts, old leases and rising queue age together. A healthy probe alone cannot confirm Gemini access.
+
+Once deployed, a configured worker can immediately process authorized work for active projects. Verify the new image and health probes with synthetic traffic in staging. Keep production workers at zero instances until queued work can resume.
+
+The Compose configuration uses two CPUs, 2 GiB of memory, `POSTGRES_POOL_SIZE=4` and `POSTGRES_MAX_OVERFLOW=0` per replica. Set resource and connection limits explicitly for Cloud Run. Reserve connections for ingestion, API and billing before choosing replica count. Scale on sustained oldest due work and token demand. Measure lock waits, WAL growth, replication delay and Redis pressure under the intended traffic mix.
+
+See [validation and release gates](/miner/validation) for the isolated workload and calibration workflow.
