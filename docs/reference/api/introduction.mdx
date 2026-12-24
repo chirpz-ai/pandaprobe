@@ -29,6 +29,8 @@ Authorization: Bearer <token>
 
 Some endpoints also accept an optional `X-Organization-ID` header to specify which organization to operate on (defaults to your first membership).
 
+The [Miner API](/miner/api) requires `X-Project-ID` alongside the bearer token. Its routes start at `/miner` and reject SDK API keys.
+
 ### API Key (data-plane endpoints)
 
 Used for trace ingestion, trace/session queries, and evaluations. Send your org-scoped API key via the `X-API-Key` header along with `X-Project-Name` to scope the request to a project:
