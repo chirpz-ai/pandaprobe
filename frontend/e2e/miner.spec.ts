@@ -1078,6 +1078,7 @@ test("Activation presents an explicit project authorization", async ({
   await expect(
     page.getByRole("heading", { name: "Miner settings", level: 2 }),
   ).toBeVisible();
+  await expect(page.locator(".mn-titlebar .mn-btn")).toHaveCount(0);
   await expect(
     page.getByText(/Scope changes cancel queued scans/),
   ).toBeVisible();
@@ -1154,6 +1155,123 @@ test("Projects with no recent matches show only a note and can still activate", 
   expect(calls).not.toContain("POST /miner/backfills");
 });
 
+test("Usage keeps the chart stable across origins and exposes backfills", async ({
+  page,
+}) => {
+  const calls = await visit(page, { total: 100 });
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  await expect(pause).toBeVisible();
+  const height = (await pause.boundingBox())!.height;
+  await page.getByRole("button", { name: "Miner usage" }).click();
+  const heading = page.getByRole("heading", {
+    name: "Usage and backfills",
+    level: 1,
+  });
+  await expect(heading).toHaveCSS("font-size", "18px");
+  await expect(
+    page.getByText("Usage and backfills", { exact: true }),
+  ).toHaveCount(1);
+  await expect(page.locator(".mn-titlebar .mn-btn")).toHaveCount(0);
+  await expect(
+    page.locator(".mn-preview").getByRole("button", { name: "Pause" }),
+  ).toBeVisible();
+  expect((await pause.boundingBox())!.height).toBe(height);
+  await expect(
+    page.getByRole("button", { name: "Start backfill" }),
+  ).toBeDisabled();
+  const bars = page.locator(".mn-bars");
+  const count = page.locator(".mn-daily-head [aria-hidden=true]");
+  await page.evaluate(() => document.fonts.ready);
+  const position = await bars.boundingBox();
+  for (const origin of ["Live", "Backfill", "Catch-up", "All"]) {
+    await page
+      .getByRole("group", { name: "Usage origin" })
+      .getByRole("button", { name: origin })
+      .click();
+    await expect(count).toHaveText(
+      ["All", "Live"].includes(origin) ? "14.5K events" : "0 events",
+    );
+    await expect(bars).toBeVisible();
+    expect(await bars.boundingBox()).toEqual(position);
+  }
+  await checkAccessibility(page);
+  await capture(page, "usage-backfills");
+  await pause.click();
+  await expect(page.locator(".mn-state")).toHaveText("Paused");
+  await expect(page.getByText(/Estimated 1,000 events/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Start backfill" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.locator(".mn-state")).toHaveText("Running");
+  await expect(
+    page.getByRole("button", { name: "Start backfill" }),
+  ).toBeDisabled();
+  await page.setViewportSize({ width: 320, height: 710 });
+  for (const selector of [".mn-daily-head", ".mn-history-form"]) {
+    await expect
+      .poll(() =>
+        page
+          .locator(selector)
+          .evaluate((el) => el.scrollWidth - el.clientWidth),
+      )
+      .toBe(0);
+  }
+  expect(calls).not.toContain("POST /miner/backfills");
+});
+
+test("Usage matches the explorer width and pins historical scans beside the forecast", async ({
+  page,
+}) => {
+  await visit(page, { total: 100 });
+  const workspace = page.locator(".mn-workspace");
+  await expect(workspace).toBeVisible();
+  const bounds = (await workspace.boundingBox())!;
+  await page.getByRole("button", { name: "Miner usage" }).click();
+  const back = page.getByRole("button", { name: "Back to Miner" });
+  const usage = page.locator(".mn-usage .mn-options");
+  const forecast = page.locator(".mn-preview");
+  const history = page.locator(".mn-history");
+  await expect(
+    page.getByRole("checkbox", { name: /Approve up to/ }),
+  ).toBeEnabled();
+  const left = (await usage.boundingBox())!;
+  const right = (await history.boundingBox())!;
+  const below = (await forecast.boundingBox())!;
+  const button = (await back.boundingBox())!;
+  await expect(back).toHaveCSS("border-radius", "1px");
+  await expect(back).toHaveCSS("border-color", "rgba(0, 0, 0, 0)");
+  await back.hover();
+  await expect(back).toHaveCSS("border-color", "rgb(75, 75, 75)");
+  expect(await back.boundingBox()).toEqual(button);
+  expect(left.x).toBe(bounds.x);
+  expect(left.x).toBe(button.x);
+  // Fractional grid tracks can round by a fraction of a CSS pixel.
+  expect(right.x + right.width).toBeCloseTo(bounds.x + bounds.width, 1);
+  expect(right.y).toBe(left.y);
+  expect(below).toMatchObject({ x: left.x, width: left.width });
+  expect(below.y).toBeGreaterThan(left.y + left.height);
+  const main = page.getByRole("main");
+  await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(forecast).toBeInViewport({ ratio: 1 });
+  expect(await history.boundingBox()).toEqual(right);
+  await capture(page, "usage-forecast");
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const start = page.getByRole("button", { name: "Start backfill" });
+  await start.scrollIntoViewIfNeeded();
+  await expect(start).toBeInViewport({ ratio: 1 });
+  expect((await history.boundingBox())!.y).toBe(right.y);
+  await page.setViewportSize({ width: 390, height: 740 });
+  await expect(history).toHaveCSS("position", "static");
+  await expect
+    .poll(() => history.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBe(0);
+  await back.click();
+  await expect(
+    page.getByRole("heading", { name: "Miner", exact: true, level: 1 }),
+  ).toBeVisible();
+});
+
 test("An empty live sample keeps actual usage and independent historical estimates", async ({
   page,
 }) => {
@@ -1162,18 +1280,34 @@ test("An empty live sample keeps actual usage and independent historical estimat
   await expect(meter).toContainText("14,518");
   await expect(meter).not.toContainText("$");
   await meter.click();
-  await expect(page.locator(".miner-subtotal")).toContainText("14,518 events");
+  await expect(page.locator(".mn-period strong")).toHaveText("14,518");
   const forecast = page.locator(".mn-preview");
   await expect(forecast).toContainText("No estimate yet");
   await expect(forecast.locator("details, dl, .mn-price")).toHaveCount(0);
   await capture(page, "no-activity-usage");
-  await page.getByRole("button", { name: "Estimate a history scan" }).click();
-  await page
-    .getByLabel("Start UTC")
-    .fill(new Date(Date.now() - 21 * 86400000).toISOString().slice(0, 10));
+  await page.getByRole("button", { name: "Start UTC" }).click();
+  const grid = page.getByRole("grid");
+  const selected = grid.getByRole("gridcell", { selected: true });
+  const day = await selected.getAttribute("data-day");
+  const earlier = new Date(Date.parse(day!) - 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const estimate = page.waitForRequest(
+    (r) =>
+      r.url().endsWith("/miner/estimate") &&
+      r.postDataJSON()?.start === earlier + "T00:00:00Z",
+  );
+  await selected.getByRole("button").press("ArrowLeft");
+  await page.keyboard.press("Enter");
+  await expect(grid).toHaveCount(0);
+  expect((await estimate).postDataJSON()).toMatchObject({
+    fresh: false,
+    origin: "backfill",
+    kind: "trace",
+  });
   await expect(page.getByText(/Estimated 1,000 events/)).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Start history scan" }),
+    page.getByRole("button", { name: "Start backfill" }),
   ).toBeDisabled();
   expect(calls).not.toContain("POST /miner/backfills");
 });
@@ -1645,24 +1779,21 @@ test("Compare synchronized release maps, replay time and recover without WebGL",
   await expect(page.getByRole("grid")).toBeVisible();
 });
 
-test("Limited usage, explicit billing breakdown and no history without approval", async ({
+test("Limited usage shows the cap once and blocks historical scans", async ({
   page,
 }) => {
   const calls = await visit(page, { limited: true });
   await expect(page.getByText(/Project cap reached/)).toBeVisible();
   await page.getByRole("button", { name: "Miner usage" }).click();
+  await expect(page.locator(".mn-period")).toHaveText("25,000 / 25,000 events");
+  await expect(page.locator(".mn-usage .miner-subtotal")).toHaveCount(0);
   await expect(
     page.getByText(/Each completed scan counts as one event/),
-  ).toBeVisible();
-  const subtotal = page.locator(".miner-subtotal");
-  await expect(subtotal).toContainText("25,000 events");
-  await subtotal.locator("summary").click();
-  await expect(
-    subtotal.getByText("Decision trace evaluations", { exact: true }),
-  ).toBeVisible();
-  await expect(subtotal.getByText("1,000")).toBeVisible();
+  ).toHaveCount(0);
   await capture(page, "usage");
-  await page.getByRole("button", { name: "Estimate a history scan" }).click();
+  await expect(
+    page.getByRole("button", { name: "Start backfill" }),
+  ).toHaveCount(0);
   await expect(
     page.getByText(/Resume Miner before authorizing history/),
   ).toBeVisible();
@@ -1942,17 +2073,41 @@ test("Revoking an active project clears cached points, receipts and header contr
 test("History requires renewed consent when volume or reanalysis changes", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
   const calls = await visit(page);
   await page.getByRole("button", { name: "Miner usage" }).click();
-  await page.getByRole("button", { name: "Estimate a history scan" }).click();
+  await expect(page.locator(".mn-history").getByRole("checkbox")).toHaveCount(
+    1,
+  );
   const confirm = page.getByRole("checkbox", { name: /Approve up to/ });
   await confirm.check();
-  const start = page.getByRole("button", { name: "Start history scan" });
+  const start = page.getByRole("button", { name: "Start backfill" });
   await expect(start).toBeEnabled();
-  await page.getByRole("checkbox", { name: /Fresh analysis/ }).check();
+  await page.getByRole("button", { name: "Include rescans" }).click();
+  await expect(confirm).not.toBeChecked();
+  await expect(confirm).toHaveAccessibleName(
+    "Approve up to 1,000 events. Rescans count.",
+  );
+  const note = page.locator(".mn-history .mn-check span");
+  await page.evaluate(() => document.fonts.ready);
+  expect(
+    await note.evaluate(
+      (el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
+    ),
+  ).toBe(1);
+  await expect(start).toBeDisabled();
+  await confirm.check();
+  await chooseOption(page, "Scope", "Sessions");
+  await expect(confirm).not.toBeChecked();
+  await confirm.check();
+  await page.getByLabel("Event limit").fill("0");
+  await expect(confirm).toBeDisabled();
   await expect(start).toBeDisabled();
   await page.getByLabel("Event limit").fill("120");
-  await expect(page.getByText(/Estimated 120 events/)).toBeVisible();
+  await expect(
+    page.getByText(/Estimated 120 events · \$0.00 additional overage/),
+  ).toBeVisible();
+  await expect(confirm).not.toBeChecked();
   await confirm.check();
   expect(calls).not.toContain("POST /miner/backfills");
   const req = page.waitForRequest(
@@ -1962,14 +2117,35 @@ test("History requires renewed consent when volume or reanalysis changes", async
   expect((await req).postDataJSON()).toMatchObject({
     origin: "backfill",
     fresh: true,
-    kind: "trace",
+    kind: "session",
     accepted: true,
     estimate_id: "c".repeat(64),
     event_limit: 120,
   });
-  await expect(page.getByText(/backfill · trace · queued/)).toBeVisible();
+  await expect(page.getByText(/backfill · session · queued/)).toBeVisible();
+  await expect(confirm).not.toBeChecked();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByText(/backfill · trace · cancelled/)).toBeVisible();
+  await expect(page.getByText(/backfill · session · cancelled/)).toBeVisible();
+});
+
+test("History keeps last gap approval separate from a custom window", async ({
+  page,
+}) => {
+  const calls = await visit(page, { gap: true, total: 100 });
+  await page.getByRole("button", { name: "Miner usage" }).click();
+  const confirm = page.getByRole("checkbox", { name: /Approve up to/ });
+  await confirm.check();
+  await expect(
+    page.getByRole("button", { name: "Start catch-up" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Custom window" }).click();
+  await expect(confirm).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Start backfill" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Last gap" }).click();
+  await expect(confirm).not.toBeChecked();
+  expect(calls).not.toContain("POST /miner/backfills");
 });
 
 test("Concurrent publication recovers one coherent map and inbox", async ({
@@ -2061,7 +2237,7 @@ if (process.env.MINER_TEST_API === "1") {
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await usage.click();
-    await expect(page.locator(".miner-subtotal")).toContainText("22 events");
+    await expect(page.locator(".mn-period strong")).toHaveText("22");
     await page
       .locator("aside")
       .getByRole("button", { name: "travel-assistant" })
@@ -2106,7 +2282,7 @@ if (process.env.MINER_TEST_API === "1") {
       });
       await capture(page, "resumed-scan");
       await usage.click();
-      await expect(page.locator(".miner-subtotal")).toContainText(/1 event/, {
+      await expect(page.locator(".mn-period strong")).toHaveText("1", {
         timeout: 65000,
       });
     }
@@ -2364,12 +2540,17 @@ if (gallery) {
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Miner usage" }).click();
-    await expect(page.locator(".miner-subtotal")).toContainText("events");
+    await expect(page.locator(".mn-period strong")).toBeVisible();
     await expect(page.getByLabel("Traces per period")).toHaveCount(0);
     await capture(page, "journeys-usage");
     expect(failed).toEqual([]);
     expect(
-      calls.filter((c) => !c.startsWith("GET") && !c.endsWith("/viewport")),
+      calls.filter(
+        (c) =>
+          !c.startsWith("GET") &&
+          !c.endsWith("/viewport") &&
+          c !== "POST /miner/estimate",
+      ),
     ).toEqual([]);
   });
 }
