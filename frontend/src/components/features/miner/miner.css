@@ -1375,6 +1375,9 @@ main:has(> .miner > .mn-setup) {
 .mn-visual-head h3 {
   white-space: nowrap;
 }
+.mn-visual-head > .mn-explorer-select {
+  margin-left: auto;
+}
 .mn-inbox-head > span {
   color: var(--dim);
   font: var(--text-caption)/1.3 var(--mono);
@@ -1700,14 +1703,17 @@ main:has(> .miner > .mn-setup) {
   transform: translateX(-50%);
 }
 .mn-compare {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: auto 1fr;
   flex: 1;
 }
 .mn-comparison {
-  flex: 1;
+  /* Keep both map origins aligned when one header wraps. */
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 .mn-comparison + .mn-comparison {
   border-left: 1px solid var(--line);
@@ -1731,10 +1737,19 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-period-label span {
   font-size: var(--text-caption);
+  text-wrap: balance;
+}
+@container miner (min-width: 390px) {
+  .mn-period-label {
+    flex: 1;
+  }
+  .mn-period-label + .mn-cohort-summary {
+    max-width: 58%;
+  }
 }
 .mn-cohort-summary b {
   color: var(--bright);
-  font: 500 var(--text-sm)/1.3 var(--mono);
+  font: 500 1em/1.3 var(--mono);
 }
 .mn-comparison > .mn-between .mn-explorer-select {
   min-width: 65px;
@@ -2311,7 +2326,6 @@ main:has(> .miner > .mn-setup) {
     border-left: none;
   }
   .mn-compare {
-    display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
   .mn-workspace.mn-view-compare {
@@ -2371,7 +2385,8 @@ main:has(> .miner > .mn-setup) {
     order: 1;
   }
   .miner .mn-toolbar > .mn-btn,
-  .miner .mn-toolbar .mn-explorer-select {
+  .miner .mn-toolbar .mn-explorer-select,
+  .miner .mn-visual-head > .mn-explorer-select {
     font-size: var(--text-caption);
     gap: 4px;
     padding-inline: 5px;
@@ -2436,6 +2451,14 @@ main:has(> .miner > .mn-setup) {
     font-size: 0;
     gap: 0;
     padding-inline: 6px;
+  }
+}
+@container miner (max-width: 460px) {
+  .mn-view-compare .mn-visual-head .mn-segments {
+    width: 100%;
+  }
+  .mn-view-compare .mn-visual-head .mn-segments button {
+    flex: 1;
   }
 }
 @container miner (max-width:300px) {
