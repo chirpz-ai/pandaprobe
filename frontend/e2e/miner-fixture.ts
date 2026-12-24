@@ -4,7 +4,7 @@ import {
   metricBits as byName,
   metricScope,
 } from "../src/lib/constants/minerMetrics";
-import { catalog } from "./miner-catalog";
+import { catalog, evaluationMetrics } from "./miner-catalog";
 import { makeSpan, makeTrace } from "../src/__tests__/fixtures/trace";
 import type {
   Metric,
@@ -552,6 +552,21 @@ export async function mockMiner(
         current_period_end: date(11),
       });
     if (p.includes("invitation")) return send([]);
+    if (p.startsWith("/evaluations/")) {
+      if (req.method() !== "GET")
+        return send(
+          { detail: "Evaluations cannot run in the synthetic preview." },
+          403,
+        );
+      if (p === "/evaluations/trace-metrics")
+        return send(
+          evaluationMetrics.filter((metric) => metric.category === "trace"),
+        );
+      if (p === "/evaluations/session-metrics")
+        return send(
+          evaluationMetrics.filter((metric) => metric.category === "session"),
+        );
+    }
     if (p === "/traces/" + uuid(1001)) {
       if (
         req.headers()["x-project-id"] !== project ||
