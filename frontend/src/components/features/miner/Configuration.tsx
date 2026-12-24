@@ -9,7 +9,9 @@ import {
   Gauge,
   Clock3,
   Database,
+  Info,
   LockKeyhole,
+  Save,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -302,12 +304,19 @@ function approvalText(plan: string | undefined, policy: Policy) {
         ? "contract charges without a project cap."
         : "uncapped pay-as-you-go charges.")
     );
-  return (
-    sharing +
-    "overages within the " +
-    (policy.cap ? num(policy.cap) + "-event " : "") +
-    "project cap."
-  );
+  const cap = policy.cap ? num(policy.cap) + "-event " : "";
+  return `I approve sharing data with Gemini and accept overages up to the ${cap}project cap.`;
+}
+
+// Wrapped consent and pending-scan notices change how much of the form is covered.
+function observeApprovalBar(bar: HTMLDivElement | null) {
+  if (!bar || typeof ResizeObserver === "undefined") return;
+  const form = bar.closest("form");
+  const observer = new ResizeObserver(() => {
+    form?.style.setProperty("--approval-height", `${bar.offsetHeight}px`);
+  });
+  observer.observe(bar);
+  return () => observer.disconnect();
 }
 
 function PolicyEditor({
@@ -373,7 +382,6 @@ function PolicyEditor({
     });
   }
   const first = !status.activated_at;
-  const ModeHeading = first ? "h2" : "h3";
   const ready =
     status.can_manage &&
     !busy &&
@@ -382,16 +390,7 @@ function PolicyEditor({
     !expired &&
     accepted === fingerprint;
   return (
-    <div className="mn-settings mn-setup">
-      {!first && (
-        <div>
-          <h2 className="text-base font-mono text-text">Miner settings</h2>
-          <p className="text-sm font-mono text-text-muted mt-0.5 leading-relaxed">
-            Scope changes cancel queued scans. Threshold changes update retained
-            scores at no charge.
-          </p>
-        </div>
-      )}
+    <div className="mn-setup">
       <form
         onSubmit={(ev) => {
           ev.preventDefault();
@@ -411,7 +410,7 @@ function PolicyEditor({
       >
         <fieldset disabled={!status.can_manage || busy} className="mn-options">
           <section>
-            <ModeHeading className="mn-mode-heading">Check mode</ModeHeading>
+            <h2 className="mn-mode-heading">Check mode</h2>
             <div
               className="mn-mode-picker"
               role="group"
@@ -716,7 +715,7 @@ function PolicyEditor({
             </Option>
           )}
         </fieldset>
-        <div className="mn-approval">
+        <div className="mn-approval" ref={observeApprovalBar}>
           {status.can_manage ? (
             <>
               {status.pending > 0 && (
@@ -731,15 +730,26 @@ function PolicyEditor({
                 </p>
               )}
               {!!error && <Failure error={error} />}
-              <CheckField
-                title={approvalText(e?.plan, policy)}
-                checked={accepted === fingerprint}
-                onChange={(on) => setAccepted(on ? fingerprint : "")}
-                disabled={!quote.ready || expired || busy}
-              />
+              <div>
+                <CheckField
+                  title={approvalText(e?.plan, policy)}
+                  checked={accepted === fingerprint}
+                  onChange={(on) => setAccepted(on ? fingerprint : "")}
+                  disabled={!quote.ready || expired || busy}
+                />
+                {!first && (
+                  <p className="mn-settings-note">
+                    <Info size={14} />
+                    Scope changes cancel queued scans.
+                    {(!automatic || initial.mode === "custom") &&
+                      " New thresholds apply to saved results for free."}
+                  </p>
+                )}
+              </div>
               <Button type="submit" disabled={!ready}>
-                {busy ? "Saving…" : first ? "Activate Miner" : "Save settings"}{" "}
-                <ArrowRight size={15} />
+                {!first && <Save size={15} />}
+                {busy ? "Saving…" : first ? "Activate Miner" : "Save settings"}
+                {first && <ArrowRight size={15} />}
               </Button>
             </>
           ) : (
