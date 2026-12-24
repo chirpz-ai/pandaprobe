@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { queryKeys } from "@/lib/query/keys";
+import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { listMembers } from "@/lib/api/organizations";
 import type {
@@ -333,10 +334,15 @@ function IssueView(props: Props & { focus: Issue }) {
   return (
     <>
       <div className="mn-inbox-head mn-between">
-        <button className="mn-link" onClick={() => select()}>
+        <Button
+          variant="back"
+          size="sm"
+          className="px-2"
+          onClick={() => select()}
+        >
           <ArrowLeft size={13} />
           All issues
-        </button>
+        </Button>
         <button className="mn-btn" onClick={() => isolate(focus)}>
           <Focus size={13} />
           {view.issue === focus.id ? "Clear isolation" : "Isolate"}
