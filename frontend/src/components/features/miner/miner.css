@@ -27,23 +27,29 @@
   gap: 16px;
   isolation: isolate;
 }
-.miner :is(button, summary, input, select, textarea, a):focus-visible,
-.miner [tabindex]:focus-visible {
-  outline: 2px solid var(--color-brand-blue);
-  outline-offset: 2px;
+/* Back buttons keep the dashboard's typography, icon weight and focus ring. */
+.miner :where(:not([data-variant="back"])) {
+  &:is(button, summary, input, select, textarea, a):focus-visible,
+  &[tabindex]:focus-visible {
+    outline: 2px solid var(--color-brand-blue);
+    outline-offset: 2px;
+  }
+  &:is(button, input, select, textarea) {
+    font: inherit;
+  }
+  &:is(button, a) {
+    transition:
+      border-color 0.14s,
+      box-shadow 0.14s;
+  }
+  & > svg {
+    stroke-width: 1.65;
+  }
 }
 .miner button:disabled,
 .miner input:disabled,
 .miner fieldset:disabled {
   opacity: 0.55;
-}
-.miner :is(button, input, select, textarea) {
-  font: inherit;
-}
-.miner :is(button, a) {
-  transition:
-    border-color 0.14s,
-    box-shadow 0.14s;
 }
 .miner :where(button, summary, select, label) {
   cursor: pointer;
@@ -53,9 +59,9 @@
 }
 .miner svg {
   flex-shrink: 0;
-  stroke-width: 1.65;
 }
-.miner :is(.mn-empty, .mn-settings:not(.mn-setup)) > h2,
+.miner .mn-empty > h2,
+.mn-usage h2,
 .miner h3,
 .miner h4 {
   font-family: var(--sans);
@@ -64,9 +70,10 @@
   color: var(--bright);
   letter-spacing: -0.02em;
 }
-.miner :is(.mn-empty, .mn-settings:not(.mn-setup)) > h2 {
+.miner .mn-empty > h2 {
   font-size: var(--text-2xl);
 }
+.mn-usage h2,
 .miner h3 {
   display: flex;
   align-items: center;
@@ -420,11 +427,11 @@
   min-height: 0;
   padding: 8px;
 }
-.miner .mn-setup :is(input, button, summary):focus-visible {
+.miner :is(.mn-setup, .mn-history) :is(input, button, summary):focus-visible {
   outline: 2px solid var(--color-text-muted);
   outline-offset: 2px;
 }
-.miner .mn-setup input:not([type="checkbox"]):focus-visible {
+.miner :is(.mn-setup, .mn-history) input:not([type="checkbox"]):focus-visible {
   outline: none;
   border-color: var(--color-text-muted);
   box-shadow: 0 0 0 1px var(--color-border-hi);
@@ -432,8 +439,8 @@
 .miner .mn-option > summary:focus-visible {
   outline-offset: -3px;
 }
-/* Keep the dashboard's title spacing inside the sticky header during setup. */
-.miner:has(> .mn-setup) {
+/* Keep the dashboard's title spacing inside the sticky header. */
+.miner:has(> .mn-setup, > .mn-usage) {
   gap: 0;
   & > .mn-titlebar {
     padding-bottom: 1.5rem;
@@ -442,26 +449,39 @@
     margin-top: 1rem;
   }
 }
-main:has(> .miner > .mn-setup) {
+main:has(> .miner > .mn-setup, > .miner > .mn-usage) {
   scroll-padding-top: 5rem;
 }
-.mn-settings:not(.mn-setup) h2 {
-  letter-spacing: -0.035em;
+main:has(> .miner > .mn-usage) {
+  container-type: size;
 }
-.mn-subtitle {
-  max-width: 740px;
-  color: var(--soft);
-  margin-top: 7px;
-  line-height: 1.55;
-}
-.mn-config {
+.mn-usage {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(310px, 1fr);
   align-items: start;
   gap: 20px;
 }
+.mn-usage-main {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.mn-usage-period {
+  align-items: flex-start;
+}
+@container miner (width > 820px) {
+  .mn-history {
+    /* Leave room for the back button and the sticky header's bottom padding. */
+    --header-height: calc(2.25rem + 1.5rem);
+    position: sticky;
+    top: var(--header-height);
+    max-height: calc(100cqh - var(--header-height));
+    overflow-y: auto;
+  }
+}
 .mn-options,
 .mn-approval,
+.mn-history,
 .mn-preview {
   min-width: 0;
   border: 1px solid var(--line);
@@ -470,19 +490,19 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-options > section,
 .mn-preview,
-.mn-history-form {
+.mn-history {
   display: flex;
   flex-direction: column;
   gap: 15px;
   padding: 20px;
 }
 .mn-options > section + section,
-.mn-job,
-.mn-history-form {
+.mn-job {
   border-top: 1px solid var(--hairline);
 }
 .mn-options p,
 .mn-options small,
+.mn-history p,
 .mn-hint,
 .mn-preview p,
 .mn-stop p {
@@ -711,22 +731,23 @@ main:has(> .miner > .mn-setup) {
   grid-column: 1 / -1;
 }
 .mn-preview {
-  position: sticky;
-  top: 5rem;
   gap: 14px;
 }
 .mn-preview-label {
-  color: var(--bright);
-  font-size: var(--text-sm);
-  font-weight: 550;
   border-bottom: 1px solid var(--hairline);
   padding-bottom: 14px;
 }
-.mn-preview-label span {
-  font-weight: 400;
-  font-size: var(--text-xs);
-  color: var(--dim);
+.mn-preview-label .mn-action {
   margin-left: auto;
+}
+.mn-titlebar .mn-btn,
+.mn-btn.mn-action {
+  min-height: 30px;
+  padding: 5px 9px;
+}
+.mn-daily-head .mn-hint {
+  min-width: 13ch;
+  white-space: nowrap;
 }
 .mn-quote-head h3 {
   font-size: var(--text-xs);
@@ -778,21 +799,12 @@ main:has(> .miner > .mn-setup) {
 .mn-stop button {
   color: var(--alert);
 }
-.mn-settings meter {
+.mn-usage meter {
   width: 100%;
   height: 10px;
 }
-.mn-settings meter::-webkit-meter-optimum-value {
+.mn-usage meter::-webkit-meter-optimum-value {
   background: var(--live);
-}
-.mn-settings .miner-subtotal {
-  color: var(--soft);
-  border-color: var(--line);
-  padding: 13px 0 0;
-}
-.mn-settings .miner-subtotal summary {
-  width: 100%;
-  color: var(--ink);
 }
 .mn-bars {
   height: 180px;
@@ -857,14 +869,32 @@ main:has(> .miner > .mn-setup) {
   text-transform: capitalize;
 }
 .mn-history-form {
-  padding: 15px 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 14px;
+}
+.miner .mn-history-form .mn-field :is(input, button) {
+  height: 36px;
+  padding-inline: 9px;
+  color: var(--ink);
+  background: var(--base);
+  border-color: var(--line);
+  font: var(--text-xs)/1.4 var(--mono);
+  gap: 6px;
+}
+.miner .mn-history-form .mn-field button:hover {
+  border-color: var(--color-border-hi);
+}
+.mn-history-form .mn-segments button {
+  flex: 1;
+}
+.mn-history-form .mn-btn {
+  min-height: 36px;
 }
 @container miner (max-width:820px) {
-  .mn-config {
+  .mn-usage {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .mn-preview {
-    position: static;
   }
   .mn-settings {
     padding: 0;
@@ -925,6 +955,7 @@ main:has(> .miner > .mn-setup) {
   }
   .mn-options > section,
   .mn-approval,
+  .mn-history,
   .mn-preview {
     padding: 14px;
   }
@@ -942,6 +973,30 @@ main:has(> .miner > .mn-setup) {
   }
   .mn-btn {
     padding-inline: 8px;
+  }
+}
+@container miner (max-width: 330px) {
+  .mn-titlebar:has(~ .mn-usage) > .mn-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 3px;
+    & h1 {
+      letter-spacing: -0.02em;
+    }
+    & .mn-state {
+      grid-column: 2;
+      justify-self: start;
+    }
+  }
+}
+@container miner (max-width: 320px) {
+  .mn-daily-head .mn-segments {
+    width: 100%;
+  }
+  .miner :is(.mn-daily-head, .mn-history-form) .mn-segments button {
+    flex: 1;
+    padding-inline: 4px;
+    font-size: var(--text-caption);
   }
 }
 @container miner (max-width: 285px) {
@@ -966,10 +1021,6 @@ main:has(> .miner > .mn-setup) {
   & > .mn-titlebar {
     padding-bottom: 2px;
     gap: 6px;
-  }
-  & > .mn-titlebar .mn-btn {
-    min-height: 30px;
-    padding: 5px 9px;
   }
 }
 .mn-toolbar,
@@ -1123,6 +1174,8 @@ main:has(> .miner > .mn-setup) {
 }
 .mn-visual-head .mn-breadcrumbs > button {
   flex-shrink: 0;
+}
+.mn-visual-head .mn-breadcrumbs > button:not([data-variant="back"]) {
   border-left: 1px solid var(--line);
   padding-left: 8px;
 }
