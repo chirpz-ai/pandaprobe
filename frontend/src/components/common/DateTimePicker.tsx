@@ -4,16 +4,18 @@ import { useState, useCallback } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { CalendarDays } from "lucide-react";
 import { format, parse, isValid } from "date-fns";
-import { Calendar } from "@/components/ui/Calendar";
+import { Calendar, type CalendarProps } from "@/components/ui/Calendar";
 import { TimeInput } from "@/components/ui/TimeInput";
 import { cn } from "@/lib/utils/cn";
 
 interface DateTimePickerProps {
-  /** datetime-local format string (YYYY-MM-DDTHH:mm) or empty */
+  /** YYYY-MM-DDTHH:mm, YYYY-MM-DD in date-only mode, or empty. */
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   className?: string;
+  dateOnly?: boolean;
+  disabledDays?: CalendarProps["disabled"];
 }
 
 function toDate(value: string): Date | undefined {
@@ -31,21 +33,29 @@ export function DateTimePicker({
   onChange,
   placeholder = "Pick date",
   className,
+  dateOnly = false,
+  disabledDays,
 }: DateTimePickerProps) {
   const [open, setOpen] = useState(false);
-  const selected = toDate(value);
+  // Keep a calendar day on the same date on either side of UTC.
+  const selected = toDate(dateOnly && value ? value + "T00:00" : value);
 
   const timeValue = selected ? format(selected, "HH:mm") : "";
 
   const handleDaySelect = useCallback(
     (day: Date | undefined) => {
       if (!day) return;
+      if (dateOnly) {
+        onChange(format(day, "yyyy-MM-dd"));
+        setOpen(false);
+        return;
+      }
       const existing = selected ?? new Date();
       const merged = new Date(day);
       merged.setHours(existing.getHours(), existing.getMinutes(), 0, 0);
       onChange(toDatetimeLocal(merged));
     },
-    [selected, onChange],
+    [dateOnly, selected, onChange],
   );
 
   const handleTimeChange = useCallback(
@@ -73,7 +83,9 @@ export function DateTimePicker({
           )}
         >
           <CalendarDays className="h-3.5 w-3.5 text-text-dim flex-shrink-0" />
-          {selected ? format(selected, "MMM d, yyyy  HH:mm") : placeholder}
+          {selected
+            ? format(selected, dateOnly ? "MMM d, yyyy" : "MMM d, yyyy  HH:mm")
+            : placeholder}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -85,16 +97,21 @@ export function DateTimePicker({
           <Calendar
             mode="single"
             selected={selected}
+            disabled={disabledDays}
             onSelect={handleDaySelect}
             defaultMonth={selected}
           />
-          <div className="border-t border-divider px-3 py-2 flex items-center gap-2">
-            <span className="text-caption text-text-muted font-mono">Time</span>
-            <TimeInput
-              value={timeValue || "00:00"}
-              onChange={handleTimeChange}
-            />
-          </div>
+          {!dateOnly && (
+            <div className="border-t border-divider px-3 py-2 flex items-center gap-2">
+              <span className="text-caption text-text-muted font-mono">
+                Time
+              </span>
+              <TimeInput
+                value={timeValue || "00:00"}
+                onChange={handleTimeChange}
+              />
+            </div>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
