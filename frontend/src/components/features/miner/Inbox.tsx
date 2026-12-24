@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -130,6 +130,8 @@ function ReleaseComparison({ issue }: { issue: IssueDetail }) {
 
 export function Inbox(props: Props) {
   const { focus, issues, loading, error, next, refresh, hover, select } = props;
+  const helpId = useId();
+  const countHelp = `Affected / eligible for this check. A ${props.view.kind} can appear in multiple issues.`;
   return (
     <section className="mn-inbox" aria-label="Issue inbox">
       {focus ? (
@@ -197,10 +199,14 @@ export function Inbox(props: Props) {
             </div>
           ) : (
             <div className="mn-inbox-list">
+              <span id={helpId} hidden>
+                {countHelp}
+              </span>
               {issues.map((item) => (
                 <button
                   key={item.id}
                   className="mn-issue-row"
+                  aria-describedby={helpId}
                   style={colors(item.family)}
                   onPointerEnter={() => hover(item.id)}
                   onPointerLeave={() => hover()}
@@ -237,7 +243,7 @@ export function Inbox(props: Props) {
                       <span>{item.workflow}</span>
                       <span>{item.environment ?? "Untagged"}</span>
                     </span>
-                    <span>
+                    <span title={countHelp}>
                       {num(item.affected)} / {num(item.eligible)}
                     </span>
                     <b>{percent(item.rate)}</b>
@@ -254,13 +260,14 @@ export function Inbox(props: Props) {
               )}
             </div>
           )}
-          <p className="mn-footnote">
-            {props.lane === "quiet"
-              ? "Muted, dismissed and resolved issues."
-              : props.lane === "singletons"
-                ? "High severity with one affected target in this view."
-                : "Affected / eligible for each check. Issues can overlap."}
-          </p>
+          {props.lane === "quiet" && (
+            <p className="mn-footnote">Muted, dismissed and resolved issues.</p>
+          )}
+          {props.lane === "singletons" && (
+            <p className="mn-footnote">
+              High severity with one affected target in this view.
+            </p>
+          )}
         </>
       )}
     </section>
