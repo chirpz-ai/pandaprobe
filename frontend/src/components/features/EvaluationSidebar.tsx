@@ -115,6 +115,7 @@ export function EvaluationSidebar({
     [providersQuery.data],
   );
 
+  const estimatedEvents = targetIds.length * selectedMetrics.size;
   const canSubmit =
     !submitting && selectedMetrics.size > 0 && targetIds.length > 0;
 
@@ -334,8 +335,8 @@ export function EvaluationSidebar({
             className="mr-auto font-sans text-xs text-text-dim"
             aria-live="polite"
           >
-            Estimated evaluation usage ·{" "}
-            {(targetIds.length * selectedMetrics.size).toLocaleString()} events
+            Estimated evaluation usage · {estimatedEvents.toLocaleString()}{" "}
+            {estimatedEvents === 1 ? "event" : "events"}
           </p>
           <Button
             variant="secondary"
