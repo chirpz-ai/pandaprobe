@@ -794,14 +794,16 @@ export function Explorer({ api, status, refresh }: Props) {
         </div>
       )}
       {sourceNode !== undefined && (
-        <button
-          className="mn-link"
+        <Button
+          variant="back"
+          size="sm"
+          className="px-2"
           onClick={() => setNode(sourceNode)}
           aria-label={`Reopen ${view.kind} #${sourceNode}`}
         >
           <ArrowLeft size={13} />
           {view.kind === "trace" ? "Trace" : "Session"} #{sourceNode}
-        </button>
+        </Button>
       )}
       {focus && (
         <>
