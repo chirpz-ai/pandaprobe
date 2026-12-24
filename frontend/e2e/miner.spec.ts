@@ -1076,9 +1076,11 @@ test("Activation presents an explicit project authorization", async ({
   await expect(page.locator(".mn-state")).toHaveText("Running");
   await page.getByRole("button", { name: "Miner settings" }).click();
   await expect(
-    page.getByRole("heading", { name: "Miner settings", level: 2 }),
+    page.getByRole("heading", { name: "Miner settings", level: 1 }),
   ).toBeVisible();
-  await expect(page.locator(".mn-titlebar .mn-btn")).toHaveCount(0);
+  await expect(page.locator(".mn-titlebar .mn-actions button")).toHaveText([
+    "Stop Miner",
+  ]);
   await expect(
     page.getByText(/Scope changes cancel queued scans/),
   ).toBeVisible();
@@ -1091,6 +1093,114 @@ test("Activation presents an explicit project authorization", async ({
     .getByRole("button", { name: "Stop Miner" })
     .click();
   await expect(page.getByText(/Miner is stopped/)).toBeVisible();
+  await page.getByRole("button", { name: "Miner settings" }).click();
+  await expect(
+    page.getByRole("button", { name: "Save settings" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop Miner" })).toHaveCount(0);
+});
+
+test("Settings keeps Stop Miner and Save settings in reach without losing a draft on cancel", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  const calls = await visit(page, { total: 100 });
+  await page.getByRole("button", { name: "Miner settings" }).click();
+  const main = page.getByRole("main");
+  const header = page.locator(".mn-titlebar");
+  const stop = header.getByRole("button", { name: "Stop Miner" });
+  const approval = page.locator(".mn-approval");
+  const save = approval.getByRole("button", { name: "Save settings" });
+  const note = approval.getByText(/Scope changes cancel queued scans/);
+  await expect(
+    approval.getByRole("checkbox", {
+      name: /I approve sharing data with Gemini and accept overages up to the 25,000-event project cap/,
+    }),
+  ).toBeEnabled();
+  await expect(save).toBeDisabled();
+  const options = (await page.locator(".mn-options").boundingBox())!;
+  expect(await approval.boundingBox()).toMatchObject({
+    x: options.x,
+    y: options.y + options.height,
+    width: options.width,
+  });
+  await checkAccessibility(page);
+  await capture(page, "settings");
+  await page.getByText("Default checks", { exact: true }).click();
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(note).not.toContainText("thresholds");
+  await page.getByRole("button", { name: /Custom/ }).click();
+  await expect(note).toContainText(
+    "New thresholds apply to saved results for free.",
+  );
+  const threshold = page.getByLabel("Task Completion threshold");
+  await threshold.fill("0.74");
+  await expect(approval.getByRole("checkbox")).toBeEnabled();
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    await main.evaluate((el) => (el.scrollTop = 0));
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await expect(note).toBeInViewport({ ratio: 1 });
+    const top = (await stop.boundingBox())!.y;
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(stop).toBeInViewport({ ratio: 1 });
+    await expect(save).toBeInViewport({ ratio: 1 });
+    expect((await stop.boundingBox())!.y).toBe(top);
+    expect(
+      await main.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThan(2);
+    await capture(page, "settings-scrolled-" + width);
+  }
+  await stop.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("new activity only");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(stop).toBeFocused();
+  await expect(threshold).toHaveValue("0.74");
+  expect(calls).not.toContain("POST /miner/stop");
+  expect(calls).not.toContain("PATCH /miner");
+});
+
+test("Settings keeps keyboard focus between the header and pending scan notice", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 667 });
+  await visit(page, { total: 100, pending: 2, plan: "DEVELOPMENT" });
+  await page.getByRole("button", { name: "Miner settings" }).click();
+  await page.getByRole("button", { name: /Custom/ }).click();
+  const approval = page.locator(".mn-approval");
+  await approval
+    .getByRole("checkbox", {
+      name: "I approve sharing selected data with Gemini and accept charges on my provider account.",
+      exact: true,
+    })
+    .check();
+  await expect(
+    approval.getByRole("button", { name: "Save settings" }),
+  ).toBeDisabled();
+  await expect(approval.getByRole("button", { name: "Pause" })).toBeVisible();
+  const checks = page.locator(".mn-check-list");
+  const header = (await page.locator(".mn-titlebar").boundingBox())!;
+  await checks.getByRole("checkbox").first().focus();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press(key);
+      const field = (await checks.locator(":focus").boundingBox())!;
+      expect(field.y).toBeGreaterThanOrEqual(header.y + header.height);
+      expect(field.y + field.height).toBeLessThanOrEqual(
+        (await approval.boundingBox())!.y,
+      );
+    }
+  }
 });
 
 test("Projects with no recent matches show only a note and can still activate", async ({
