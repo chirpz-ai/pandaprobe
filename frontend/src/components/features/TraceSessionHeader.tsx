@@ -68,9 +68,8 @@ export function TraceSessionHeader({
     <div className="grid shrink-0 grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center min-[1360px]:flex min-[1360px]:gap-4">
       <div className="flex min-w-0 items-center gap-2 min-[1360px]:max-w-[28%]">
         <Button
-          variant="ghost"
+          variant="back"
           size="icon"
-          className="shrink-0"
           aria-label="Go back"
           onClick={() => router.back()}
         >
