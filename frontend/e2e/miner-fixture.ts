@@ -394,6 +394,7 @@ export async function mockMiner(
     passing = false,
     plan = "STARTUP",
     limited = false,
+    pending = 0,
     gap = false,
     busy = false,
     moving = false,
@@ -410,6 +411,7 @@ export async function mockMiner(
     passing?: boolean;
     plan?: "HOBBY" | "STARTUP" | "ENTERPRISE" | "DEVELOPMENT";
     limited?: boolean;
+    pending?: number;
     gap?: boolean;
     busy?: boolean;
     moving?: boolean;
@@ -441,7 +443,7 @@ export async function mockMiner(
         ? { ...policy, mode: "custom", metrics }
         : policy
       : null,
-    pending: 0,
+    pending,
     deferred: 0,
     oldest_deferred_at: null,
     can_manage: true,
