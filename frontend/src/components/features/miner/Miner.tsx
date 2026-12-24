@@ -147,6 +147,13 @@ export function Miner({ org, project }: Scope) {
   const capped = blocked && state.reason === "project_cap";
   const activated = !!state?.activated_at;
   const configuring = section === "configure" || !activated;
+  const canStop =
+    activated && configuring && state?.can_manage && state.state !== "DISABLED";
+  const title = {
+    explore: "Miner",
+    configure: "Miner settings",
+    usage: "Usage and backfills",
+  }[activated ? section : "explore"];
   const meter = state && !usage.isError ? usage.data : undefined;
   const busy = mutation.isPending || state?.state === "DRAINING";
   const controls = state?.can_manage && activated && (
@@ -189,9 +196,7 @@ export function Miner({ org, project }: Scope) {
               <ArrowLeft className="h-4 w-4" />
             </Button>
           )}
-          <h1 className="text-lg font-mono text-primary">
-            {section === "usage" && activated ? "Usage and backfills" : "Miner"}
-          </h1>
+          <h1 className="text-lg font-mono text-primary">{title}</h1>
           {activated && state && (
             <span className={"mn-state mn-state-" + state.state}>
               <i />
@@ -200,6 +205,40 @@ export function Miner({ org, project }: Scope) {
           )}
         </div>
         <div className="mn-actions">
+          {canStop && (
+            <FormDialog
+              open={stopping}
+              onOpenChange={setStopping}
+              onEscapeKeyDown={(event) => event.preventDefault()}
+              trigger={
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="mn-stop px-2 sm:px-3"
+                  disabled={busy}
+                >
+                  <CircleStop size={14} /> Stop Miner
+                </Button>
+              }
+              title="Stop Miner for this project?"
+              variant="destructive"
+              submitLabel="Stop Miner"
+              submitDisabled={busy}
+              onSubmit={async () => {
+                await mutation.mutateAsync({
+                  action: "stop",
+                  expected_version: state.version,
+                });
+                setSection("explore");
+              }}
+            >
+              <p className="text-sm text-text-dim">
+                Miner will cancel queued scans. Authorized scans may finish and
+                count toward usage. Existing results stay available. If you
+                restart Miner, it scans new activity only.
+              </p>
+            </FormDialog>
+          )}
           {activated && section === "explore" && (
             <button
               className="mn-btn mn-meter"
@@ -279,8 +318,7 @@ export function Miner({ org, project }: Scope) {
             )}
           {state.recomputing && (
             <div className="mn-warning" role="status">
-              Recalculating scores from stored probabilities. This uses no
-              additional events.
+              Updating flags on saved results. This uses no additional events.
             </div>
           )}
           {meter && meter.warning !== null && !blocked && (
@@ -390,43 +428,6 @@ export function Miner({ org, project }: Scope) {
           ) : (
             <Explorer api={api} status={state} refresh={refresh} />
           )}
-          {configuring &&
-            activated &&
-            state.can_manage &&
-            state.state !== "DISABLED" && (
-              <div className="mn-stop">
-                <p>
-                  Stop scanning and keep historical results. A restart covers
-                  new traffic only.
-                </p>
-                <button
-                  className="mn-btn"
-                  disabled={busy}
-                  onClick={() => setStopping(true)}
-                >
-                  <CircleStop size={14} /> Stop Miner
-                </button>
-              </div>
-            )}
-          <FormDialog
-            open={stopping && state.can_manage}
-            onOpenChange={setStopping}
-            title="Stop Miner for this project?"
-            variant="destructive"
-            submitLabel="Stop Miner"
-            onSubmit={async () => {
-              await mutation.mutateAsync({
-                action: "stop",
-                expected_version: state.version,
-              });
-              setSection("explore");
-            }}
-          >
-            <p className="text-sm text-text-dim">
-              Queued work will be cancelled. Authorized requests may finish and
-              count toward usage. Existing results remain available.
-            </p>
-          </FormDialog>
         </>
       )}
     </section>
