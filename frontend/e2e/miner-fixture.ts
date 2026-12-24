@@ -394,6 +394,7 @@ export async function mockMiner(
     passing = false,
     plan = "STARTUP",
     limited = false,
+    gap = false,
     busy = false,
     moving = false,
     localApi = false,
@@ -409,6 +410,7 @@ export async function mockMiner(
     passing?: boolean;
     plan?: "HOBBY" | "STARTUP" | "ENTERPRISE" | "DEVELOPMENT";
     limited?: boolean;
+    gap?: boolean;
     busy?: boolean;
     moving?: boolean;
     localApi?: boolean;
@@ -431,6 +433,8 @@ export async function mockMiner(
     requires_approval: outdated,
     version: active ? 1 : 0,
     activated_at: active ? date(-24) : null,
+    gap_start: gap ? date(-10) : null,
+    since: gap ? date(-9) : null,
     policy_version: active ? 1 : 0,
     policy: active
       ? custom
@@ -647,7 +651,16 @@ export async function mockMiner(
       return send(setup);
     }
     if (!path) return send(setup);
-    if (path === "/usage")
+    if (path === "/usage") {
+      // Keep daily bars and period totals consistent as the origin changes.
+      const daily = Array.from({ length: 20 }, (_, i) => ({
+        date: date(i - 19).slice(0, 10),
+        trace:
+          (limited ? 1200 : 635 + (i % 2)) +
+          Math.round(310 * Math.sin((i * Math.PI) / 10)),
+        session: (limited ? 50 : 90 + Number(i % 5 < 2)) + ((i % 5) - 2) * 7,
+      }));
+      const today = daily[daily.length - 1];
       return send({
         decision_trace_evals: limited ? 24000 : 12710,
         decision_session_evals: limited ? 1000 : 1808,
@@ -668,25 +681,37 @@ export async function mockMiner(
               incremental_overage: limited ? "0" : "18.096",
             },
         warning: limited ? 100 : null,
-        today: 621,
+        today: today.trace + today.session,
         share: 0.21,
         skipped: 32,
         deferred: 9,
         failed: 3,
         retried: 1,
         corrected: 4,
-        origins: { live: 14518, catch_up: 0, backfill: 0 },
-        daily: Array.from({ length: 20 }, (_, i) => ({
-          date: date(i - 19).slice(0, 10),
-          trace: Math.round(441 + 327 * Math.sin(i / 2.31) + i * 14),
-          session: 89 + (i % 4) * 9,
-        })),
+        origins: { live: limited ? 25000 : 14518, catch_up: 0, backfill: 0 },
+        daily: q.has("origin") && q.get("origin") !== "live" ? [] : daily,
       });
+    }
     if (path === "/estimate") {
-      const quote =
-        body.origin && body.origin !== "live"
-          ? estimate
-          : liveEstimate(body.policy);
+      if (body.origin && body.origin !== "live") {
+        const events = Math.min(
+          body.event_limit,
+          limited ? 0 : 10479,
+          body.kind === "trace"
+            ? estimate.sample_eligible_traces
+            : estimate.sample_eligible_sessions,
+        );
+        const overage =
+          Math.max(0, estimate.baseline + events - estimate.allowance) *
+          Number(estimate.unit_price);
+        return send({
+          ...estimate,
+          additional_events: events,
+          incremental_overage: String(overage),
+          overage_with: String(overage),
+        });
+      }
+      const quote = liveEstimate(body.policy);
       return send({
         ...quote,
         additional_events: Math.min(
