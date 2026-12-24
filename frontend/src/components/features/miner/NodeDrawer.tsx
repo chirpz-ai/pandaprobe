@@ -414,7 +414,7 @@ export function NodeDrawer(props: Props) {
                       className="mn-btn"
                       onClick={() => setEvaluation(true)}
                     >
-                      <FlaskConical size={13} /> Run detailed evaluation
+                      <FlaskConical size={13} /> Evaluate with reasoning
                     </button>
                     <p>One additional event per selected metric.</p>
                   </>
