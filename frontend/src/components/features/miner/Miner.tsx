@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { FormDialog } from "@/components/common/FormDialog";
 import { useToast } from "@/components/providers/ToastProvider";
+import { Button } from "@/components/ui/Button";
 import {
   minerApi,
   httpCode,
@@ -179,15 +180,18 @@ export function Miner({ org, project }: Scope) {
       <div className="mn-titlebar">
         <div className="mn-row">
           {section !== "explore" && activated && (
-            <button
-              className="mn-ghost"
+            <Button
+              variant="back"
+              size="icon"
               aria-label="Back to Miner"
               onClick={() => setSection("explore")}
             >
-              <ArrowLeft size={16} />
-            </button>
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
           )}
-          <h1 className="text-lg font-mono text-primary">Miner</h1>
+          <h1 className="text-lg font-mono text-primary">
+            {section === "usage" && activated ? "Usage and backfills" : "Miner"}
+          </h1>
           {activated && state && (
             <span className={"mn-state mn-state-" + state.state}>
               <i />
@@ -196,7 +200,7 @@ export function Miner({ org, project }: Scope) {
           )}
         </div>
         <div className="mn-actions">
-          {activated && section !== "usage" && (
+          {activated && section === "explore" && (
             <button
               className="mn-btn mn-meter"
               onClick={() => setSection("usage")}
@@ -220,7 +224,7 @@ export function Miner({ org, project }: Scope) {
               )}
             </button>
           )}
-          {state?.can_manage && activated && !configuring && (
+          {state?.can_manage && activated && section === "explore" && (
             <button
               className="mn-btn"
               disabled={busy}
@@ -231,7 +235,7 @@ export function Miner({ org, project }: Scope) {
               <span className="mn-settings-label">Settings</span>
             </button>
           )}
-          {controls}
+          {section === "explore" && controls}
         </div>
       </div>
       {status.isPending ? (
@@ -343,7 +347,7 @@ export function Miner({ org, project }: Scope) {
                       num(state.pending) +
                       " authorized scans may still consume events."}
                 </span>
-                {capped && state.can_manage && (
+                {capped && state.can_manage && !configuring && (
                   <button
                     className="mn-btn"
                     onClick={() => setSection("configure")}
@@ -351,7 +355,7 @@ export function Miner({ org, project }: Scope) {
                     Change cap
                   </button>
                 )}
-                {state.gap_start && section !== "usage" && (
+                {state.gap_start && section === "explore" && (
                   <button
                     className="mn-btn"
                     onClick={() => setSection("usage")}
@@ -367,6 +371,7 @@ export function Miner({ org, project }: Scope) {
               api={api}
               status={state}
               onSave={mutation.mutate}
+              pause={(live || blocked) && controls}
               busy={busy}
               error={mutation.error}
             />
@@ -376,7 +381,7 @@ export function Miner({ org, project }: Scope) {
                 api={api}
                 status={state}
                 usage={meter}
-                onSettings={() => setSection("configure")}
+                controls={controls}
                 refresh={refresh}
               />
             ) : (
