@@ -2,7 +2,7 @@ import { ChevronRight } from "lucide-react";
 import type { ProjectUsage } from "@/lib/api/types";
 
 export const MINER_USAGE_NOTE =
-  "Miner usage is the sum of decision trace evaluations and decision session evaluations. Each completed scan counts as one event, even when it checks several metrics. Trace ingestion counts separately.";
+  "Miner usage is the sum of decision trace evaluations and decision session evaluations. Each completed scan counts as one event, even when it checks several metrics.";
 
 const number = (n: number) => n.toLocaleString("en-US");
 
