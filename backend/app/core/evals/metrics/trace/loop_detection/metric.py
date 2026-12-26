@@ -79,16 +79,19 @@ class LoopDetectionMetric(BaseMetric):
                 metadata={"note": "empty_output"},
             )
 
-        prev_texts = [to_text(t.output) for t in window]
-        prev_texts = [t for t in prev_texts if t]
-        if not prev_texts:
+        previous = [
+            (index, text)
+            for index, prior in enumerate(window, start=len(session_traces) - len(window))
+            if (text := to_text(prior.output))
+        ]
+        if not previous:
             return MetricResult(
                 score=1.0,
                 reason="No previous outputs to compare.",
                 metadata={"note": "no_previous_outputs"},
             )
 
-        all_texts = [current_text] + prev_texts
+        all_texts = [current_text] + [text for _, text in previous]
         embeddings = await llm.embed_texts(all_texts)
         current_embedding = embeddings[0]
         current_tokens = _tokenize(current_text)
@@ -96,15 +99,15 @@ class LoopDetectionMetric(BaseMetric):
         max_hybrid = 0.0
         comparisons = []
 
-        for i, prev_text in enumerate(prev_texts):
-            prev_embedding = embeddings[i + 1]
+        for i, (trace_index, prev_text) in enumerate(previous, start=1):
+            prev_embedding = embeddings[i]
             cos_sim = 1.0 - llm.cosine_distance(current_embedding, prev_embedding)
             jac_sim = _jaccard(current_tokens, _tokenize(prev_text))
             hybrid = cos_sim * jac_sim
             max_hybrid = max(max_hybrid, hybrid)
             comparisons.append(
                 {
-                    "trace_index": len(session_traces) - len(prev_texts) + i,
+                    "trace_index": trace_index,
                     "cosine_similarity": round(cos_sim, 4),
                     "jaccard_similarity": round(jac_sim, 4),
                     "hybrid_score": round(hybrid, 4),
@@ -112,15 +115,16 @@ class LoopDetectionMetric(BaseMetric):
             )
 
         score = round(max(0.0, min(1.0, 1.0 - max_hybrid)), 4)
+        effective_threshold = threshold if threshold is not None else self.threshold
 
         return MetricResult(
             score=score,
             reason=f"Max hybrid repetition score: {max_hybrid:.4f}",
             metadata={
-                "window_size": len(prev_texts),
+                "window_size": len(previous),
                 "max_hybrid": round(max_hybrid, 4),
                 "comparisons": comparisons,
-                "threshold": threshold or self.threshold,
-                "success": score >= (threshold or self.threshold),
+                "threshold": effective_threshold,
+                "success": score >= effective_threshold,
             },
         )

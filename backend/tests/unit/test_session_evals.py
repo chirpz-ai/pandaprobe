@@ -311,3 +311,37 @@ def test_loop_detection_metric_attributes():
     instance = cls()
     assert instance.name == "loop_detection"
     assert instance.category == "trace"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("threshold, success", [(None, False), (0.0, True)])
+async def test_loop_detection_keeps_session_indices_across_empty_outputs(monkeypatch, threshold, success):
+    from unittest.mock import AsyncMock
+
+    from app.core.evals.metrics import get_metric
+    from app.core.traces.entities import Trace
+    from app.infrastructure.llm.engine import LLMEngine
+
+    project_id = uuid4()
+    traces = [
+        Trace(
+            trace_id=uuid4(),
+            project_id=project_id,
+            name=f"trace-{i}",
+            started_at=datetime(2026, 1, 1, 0, i, tzinfo=timezone.utc),
+            output=output,
+        )
+        for i, output in enumerate(["Out of window", "Checking inventory", None, "Order ready", "Checking inventory"])
+    ]
+    llm = LLMEngine()
+    embed = AsyncMock(return_value=[[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    monkeypatch.setattr(llm, "embed_texts", embed)
+
+    result = await get_metric("loop_detection")().evaluate(
+        traces[-1], llm, session_traces=traces[:-1], threshold=threshold
+    )
+
+    embed.assert_awaited_once_with(["Checking inventory", "Checking inventory", "Order ready"])
+    assert result.score == 0.0
+    assert result.metadata["success"] is success
+    assert [(c["trace_index"], c["hybrid_score"]) for c in result.metadata["comparisons"]] == [(1, 1.0), (3, 0.0)]
